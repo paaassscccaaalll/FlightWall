@@ -82,6 +82,8 @@ class Display(_M):
     rotation_seconds: int = Field(10, ge=3, le=120)
     # compass direction shown "up" on the radar screen (match the wall / viewer); 0 = north-up
     radar_up_deg: int = Field(0, ge=0, lt=360)
+    # well-known places (cities, mountains, airports) as faint reference points on the radar
+    radar_landmarks: bool = True
     # metric: altitude m, speed km/h, distance km
     # imperial: ft, mph, mi
     # aviation: flight level / ft, kt, nm
@@ -179,6 +181,7 @@ class Matrix(_M):
     disable_hardware_pulsing: bool = False
     show_refresh_rate: bool = False
     fps: int = Field(30, ge=5, le=60)  # renderer frame rate
+    rotate_180: bool = False           # panel mounted upside down (applied live, no restart)
 
     @field_validator("panel_type", "led_rgb_sequence", mode="before")
     @classmethod

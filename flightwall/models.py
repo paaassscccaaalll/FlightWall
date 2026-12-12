@@ -68,6 +68,7 @@ class Aircraft:
     is_military: bool = False
     seen_s: float = 0.0               # age of position
     source: str = ""                  # provider name
+    alt_geometric: bool = False       # alt_ft is a GNSS height (no pressure correction)
 
 
 @dataclass(slots=True)

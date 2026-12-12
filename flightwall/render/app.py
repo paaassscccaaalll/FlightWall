@@ -228,6 +228,12 @@ class Renderer:
 
     def _fetch_data(self) -> tuple[list, dict, bool]:
         flights, stats, online = [], {}, False
+        try:  # local air pressure for the altitude correction (cached, never blocks)
+            w = self.weather.get(self.cfg.location.lat, self.cfg.location.lon) if self.weather else None
+            q = w.get("pressure_hpa") if isinstance(w, dict) else getattr(w, "pressure_hpa", None)
+            self.tracker.qnh_hpa = q
+        except Exception:
+            pass
         try:
             flights = list(self.tracker.flights())
         except Exception as e:

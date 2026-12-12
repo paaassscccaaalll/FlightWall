@@ -11,8 +11,10 @@
 Home is the centre, the outer ring is config.location.radius_km, "up" is
 config.display.radar_up_deg (0 = north). The sweep turns once per SWEEP_S;
 blips light up as it passes and fade to a faint glow (phosphor look).
-Everything static (rings, N, labels) is cached; per frame we paste one rotated
-sweep mask and a few small blips.
+Faint reference points (well-known cities, mountains as a small "^", airports;
+see render/landmarks.py) show where things are. Everything static (rings, N,
+labels, landmarks) is cached; per frame we paste one rotated sweep mask and a
+few small blips.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ HIST_MAX_AGE = 90.0       # s; older points/aircraft are dropped
 HIST_MAX_HEX = 200
 VEC_X_MAX = SX + S - 1    # heading vector never leaves the scope box (text column starts at 64+)
 BLIP_LEVELS = 8           # quantised blip brightness (pre-scaled colours)
+MAX_LANDMARKS = 6         # reference points (cities, mountains, airports) on the scope
 
 
 # ------------------------------------------------------------------ geometry
@@ -111,11 +114,77 @@ def north_label_xy(up_deg: float, large: bool = False) -> tuple[int, int]:
     return _vec(CX, CY, -up_deg, R - (6 if large else 5))
 
 
+# ------------------------------------------------------------------ landmarks
+
+def _overlaps(a, b) -> bool:
+    """Inclusive pixel boxes (x0, y0, x1, y1)."""
+    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+
+
+def _in_scope(box) -> bool:
+    """Labels may cross the rim, but stay in the scope's half of the panel."""
+    return box[0] >= 0 and box[1] >= 0 and box[2] <= SX + S and box[3] <= H - 1
+
+
+@lru_cache(maxsize=8)
+def landmark_layout(lat: float, lon: float, radius_km: float, up_deg: int, large: bool = False,
+                    unit_sys: str = "aviation") -> tuple:
+    """Up to MAX_LANDMARKS reference points that fit without overlapping each other,
+    the home marker, the N letter or the range label:
+    ((kind, x, y, label, text_x, text_cap_top_y), ...)."""
+    from .. import landmarks
+    f = fonts.get("5x7" if large else "tom-thumb")
+    h = f.metrics.cap_height
+    nx, ny = north_label_xy(up_deg, large)
+    nf = fonts.get("5x7" if large else "tom-thumb")
+    nw, nh = nf.width("N"), nf.metrics.cap_height
+    lf = fonts.get("5x7" if large else "4x6")
+    rw = lf.width(range_label(radius_km, unit_sys)) + 1
+    taken = [(CX - 3, CY - 3, CX + 3, CY + 3),                                      # home marker
+             (nx - nw // 2 - 1, ny - nh // 2 - 1, nx + nw // 2 + 1, ny + nh // 2 + 1),  # N letter
+             (0, H - lf.height - 2, rw + 1, H - 1)]                                 # range label
+    out = []
+    for lm, dkm, brg in landmarks.nearby(lat, lon, radius_km * 0.95):
+        if len(out) >= MAX_LANDMARKS:
+            break
+        p = blip_xy(brg, dkm, radius_km, up_deg)
+        if p is None:
+            continue
+        x, y = p
+        mark = (x - 1, y - 1, x + 1, y + 1)
+        if any(_overlaps(mark, t) for t in taken):
+            continue
+        w = f.width(lm.label)
+        for tx, ty in ((x + 3, y - h // 2), (x - 3 - w, y - h // 2), (x - w // 2, y - 3 - h), (x - w // 2, y + 3)):
+            box = (tx - 1, ty - 1, tx + w, ty + h)
+            if _in_scope(box) and not any(_overlaps(box, t) for t in taken):
+                break
+        else:
+            continue
+        taken += [mark, box]
+        out.append((lm.kind, x, y, lm.label, tx, ty))
+    return tuple(out)
+
+
+def _draw_landmarks(img: Image.Image, marks: tuple, mark_col: tuple, text_col: tuple, large: bool) -> None:
+    if not marks:
+        return
+    f = fonts.get("5x7" if large else "tom-thumb")
+    for kind, x, y, label, tx, ty in marks:
+        if kind == "mountain":
+            for px, py in ((x, y - 1), (x - 1, y), (x + 1, y)):
+                img.putpixel((px, py), mark_col)
+        else:
+            img.putpixel((x, y), mark_col)
+        draw.text(img, tx, ty - f.metrics.cap_top, label, f, text_col)
+
+
 # ------------------------------------------------------------------ cached layers
 
 @lru_cache(maxsize=8)
 def _static_layer(radius_km: float, up_deg: int, unit_sys: str, ring_col: tuple, rim_col: tuple,
-                  north_col: tuple, label_col: tuple, large: bool = False) -> Image.Image:
+                  north_col: tuple, label_col: tuple, large: bool = False, marks: tuple = (),
+                  mark_col: tuple = (100, 104, 110), mark_text_col: tuple = (76, 79, 83)) -> Image.Image:
     img = Image.new("RGB", (W, H))
     d = ImageDraw.Draw(img)
     for k, col in ((1, ring_col), (2, ring_col)):
@@ -126,6 +195,7 @@ def _static_layer(radius_km: float, up_deg: int, unit_sys: str, ring_col: tuple,
     for i in range(-R + 2, R - 1, 4):
         img.putpixel((CX + i, CY), ring_col)
         img.putpixel((CX, CY + i), ring_col)
+    _draw_landmarks(img, marks, mark_col, mark_text_col, large)
     # north tick on the rim + letter just inside
     nx, ny = _vec(CX, CY, -up_deg, R)
     nx2, ny2 = _vec(CX, CY, -up_deg, R - 2)
@@ -320,8 +390,14 @@ class RadarScreen(Screen):
         fr = self._data(ctx)
         up, radius = fr.up, fr.radius
         phosphor = pal.accent
+        marks = ()
+        if getattr(ctx.config.display, "radar_landmarks", True):
+            loc = ctx.config.location
+            marks = landmark_layout(round(_finite(loc.lat), 4), round(_finite(loc.lon), 4), radius, up, ctx.large,
+                                    ctx.units)
         static = _static_layer(radius, up, ctx.units, (24, 34, 28),
-                               draw.scale(phosphor, 0.28), draw.scale(pal.muted, 1.2), pal.muted, ctx.large)
+                               draw.scale(phosphor, 0.28), draw.scale(pal.muted, 1.2), pal.muted, ctx.large,
+                               marks, draw.scale(pal.soft, 0.6), draw.scale(pal.soft, 0.5))
         img.paste(static, (0, 0))
 
         # sweep (screen angle; clockwise from up)

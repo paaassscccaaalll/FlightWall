@@ -657,7 +657,7 @@ def test_every_ui_field_exists_in_config(client):
     keys = set(re.findall(r'data-k="([a-z0-9_.]+)"', html))
     # toggles wrapped in data-optional hide themselves while the config does not have the key yet
     optional = set(re.findall(r'data-optional><input[^>]*data-k="([a-z0-9_.]+)"', html))
-    assert optional == {"display.large_text"}
+    assert optional == {"display.large_text", "display.radar_landmarks", "matrix.rotate_180"}
     assert {"display.radar_up_deg", "widgets.airline_logos", "widgets.fare_finder", "widgets.fare_currency",
             "data.api_keys.travelpayouts"} <= keys
     pub = client.get("/api/config").json()

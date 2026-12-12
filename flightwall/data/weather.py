@@ -38,6 +38,7 @@ class Weather:
     utc_offset_seconds: int     # local time at that place = utc + offset
     fetched_at: float
     timezone: str | None = None
+    pressure_hpa: float | None = None   # mean sea-level pressure (QNH-like), for altitude correction
 
 
 # WMO weather interpretation codes -> short text (day, night).
@@ -66,6 +67,11 @@ def describe(code: int | None, is_day: bool = True) -> str:
     return _WMO[code][0 if is_day else 1]
 
 
+def _pressure(v) -> float | None:
+    """Plausible sea-level pressure in hPa, else None."""
+    return float(v) if isinstance(v, (int, float)) and 900.0 <= v <= 1090.0 else None
+
+
 def parse_open_meteo(body: dict, fetched_at: float | None = None) -> Weather | None:
     try:
         cur = body["current"]
@@ -81,6 +87,7 @@ def parse_open_meteo(body: dict, fetched_at: float | None = None) -> Weather | N
             utc_offset_seconds=int(body.get("utc_offset_seconds") or 0),
             fetched_at=fetched_at if fetched_at is not None else time.time(),
             timezone=body.get("timezone"),
+            pressure_hpa=_pressure(cur.get("pressure_msl")),
         )
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
@@ -140,7 +147,7 @@ class WeatherService:
         try:
             r = http_fetch(self.session, "GET", URL, params={
                 "latitude": key[0], "longitude": key[1],
-                "current": "temperature_2m,weather_code,is_day",
+                "current": "temperature_2m,weather_code,is_day,pressure_msl",
                 "timezone": "auto",
             })
             r.raise_for_status()

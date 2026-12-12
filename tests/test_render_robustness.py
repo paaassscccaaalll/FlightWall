@@ -53,6 +53,7 @@ class _Canvas:
     def SetImage(self, img, x=0, y=0, unsafe=True):
         assert img.mode == "RGB"
         self.images += 1
+        self.last = img
 
     def Clear(self):
         self.clears += 1
@@ -407,3 +408,19 @@ def test_pillow_fast_path_only_for_matching_build(tmp_path):
     assert pillow_fast_path_ok(mark)
     mark.write_text("0669a0e pillow-1.0.0\n")                      # Pillow upgraded since the build
     assert not pillow_fast_path_ok(mark)
+
+
+def test_rotate_180_is_live_and_preview_stays_upright(fake_rgbmatrix, monkeypatch):
+    from PIL import Image
+    from flightwall.render.backends import create_backend
+    be = create_backend(Matrix(), preview=False, brightness=50)
+    exported = []
+    monkeypatch.setattr(be, "maybe_export", lambda img: exported.append(img))
+    img = Image.new("RGB", (128, 64))
+    img.putpixel((0, 0), (200, 0, 0))                    # top-left marker
+    be.show(img)
+    assert be.matrix.canvas.last.getpixel((0, 0)) == (200, 0, 0)
+    be.reconfigure(Matrix(rotate_180=True))               # live: no RestartRequired
+    be.show(img)
+    assert be.matrix.canvas.last.getpixel((127, 63)) == (200, 0, 0)    # panel: turned around
+    assert exported[-1].getpixel((0, 0)) == (200, 0, 0)                # preview: as the viewer sees it

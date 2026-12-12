@@ -106,8 +106,10 @@ def parse_readsb_aircraft(a: dict, source: str) -> Aircraft | None:
     alt = a.get("alt_baro")
     on_ground = isinstance(alt, str) and alt.strip().lower() == "ground"
     alt_ft = None if on_ground else _int(alt)
+    alt_geometric = False
     if alt_ft is None and not on_ground:
         alt_ft = _int(a.get("alt_geom"))
+        alt_geometric = alt_ft is not None
     category = _str(a.get("category"))
     if category and category.startswith("C"):
         # C1/C2 are surface emergency / service vehicles, C3+ obstacles.
@@ -126,6 +128,7 @@ def parse_readsb_aircraft(a: dict, source: str) -> Aircraft | None:
         registration=_str(a.get("r")),
         type_code=_str(a.get("t")),
         alt_ft=alt_ft,
+        alt_geometric=alt_geometric,
         on_ground=on_ground,
         ground_speed_kt=_num(a.get("gs")),
         track_deg=_num(a.get("track")) if _num(a.get("track")) is not None else _num(a.get("true_heading")),
@@ -181,8 +184,10 @@ def parse_opensky(data: Any, source: str = "opensky") -> list[Aircraft]:
             continue
         on_ground = bool(s[8])
         alt_m = _num(s[7])
+        geometric = False
         if alt_m is None:
             alt_m = _num(s[13])
+            geometric = alt_m is not None
         cat = _OPENSKY_CAT.get(_int(s[17])) if len(s) > 17 else None
         if cat and cat.startswith("C"):
             on_ground = True
@@ -194,6 +199,7 @@ def parse_opensky(data: Any, source: str = "opensky") -> list[Aircraft]:
             lon=lon,
             callsign=_str(s[1]),
             alt_ft=None if on_ground or alt_m is None else int(round(alt_m * FT_PER_M)),
+            alt_geometric=geometric,
             on_ground=on_ground,
             ground_speed_kt=vel * KT_PER_MS if vel is not None else None,
             track_deg=_num(s[10]),

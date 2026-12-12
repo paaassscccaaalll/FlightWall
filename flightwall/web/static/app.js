@@ -197,6 +197,7 @@ function fill(root = document) {
 }
 function readInput(inp) {
   if (inp.type === 'checkbox') return inp.checked;
+  if (inp.hasAttribute('data-int')) { const n = parseInt(inp.value, 10); return Number.isNaN(n) ? inp.value : n; }
   if (inp.type === 'number' || inp.type === 'range') {
     if (inp.value === '') return null;
     const n = inp.hasAttribute('data-float') ? parseFloat(inp.value) : parseInt(inp.value, 10);

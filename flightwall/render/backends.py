@@ -24,7 +24,7 @@ from .draw import apply_dim
 log = logging.getLogger(__name__)
 
 # Matrix fields that do not need a re-init when they change.
-_LIVE_FIELDS = {"fps", "backend"}
+_LIVE_FIELDS = {"fps", "backend", "rotate_180"}
 
 
 class RestartRequired(RuntimeError):
@@ -227,7 +227,8 @@ class HardwareBackend(Backend):
         else:
             if img.mode != "RGB":
                 img = img.convert("RGB")
-            self.canvas.SetImage(img, 0, 0, unsafe=self.fast_set_image)
+            out = img.transpose(Image.ROTATE_180) if self.cfg.rotate_180 else img
+            self.canvas.SetImage(out, 0, 0, unsafe=self.fast_set_image)
         self.canvas = self.matrix.SwapOnVSync(self.canvas)
         self.maybe_export(img if self.brightness > 0 else Image.new("RGB", img.size))
 

@@ -33,7 +33,7 @@ from typing import Callable
 
 import requests
 
-from .. import paths
+from .. import paths, units
 from ..config import Config, Widgets
 from ..models import Aircraft, AircraftInfo, Flight, Route
 from . import airports, geo
@@ -152,6 +152,26 @@ def extrapolate(ac: Aircraft, age_s: float, cap_s: float = MAX_EXTRAPOLATE_S) ->
     return replace(ac, lat=lat, lon=lon)
 
 
+FT_PER_HPA = 27.0   # ~27 ft of altitude per hPa near sea level
+
+
+def qnh_correct(ac: Aircraft, qnh_hpa: float | None) -> Aircraft:
+    """Aircraft transmit pressure altitude (standard 1013.25 hPa). Below the
+    transition altitude people expect the real height above sea level, which an
+    altimeter set to the local pressure (QNH) shows: on a high-pressure day the
+    raw value is several hundred feet too low. Flight levels stay uncorrected:
+    FL vs feet is decided on the raw value, and a corrected value never reaches
+    the transition altitude (it would otherwise be printed as a flight level).
+    GNSS heights (alt_geometric) are true heights already."""
+    if (qnh_hpa is None or ac.on_ground or ac.alt_ft is None or ac.alt_geometric
+            or ac.alt_ft >= units.TRANSITION_ALT_FT or not 900.0 <= qnh_hpa <= 1090.0):
+        return ac
+    corrected = int(round(ac.alt_ft + (qnh_hpa - 1013.25) * FT_PER_HPA))
+    if corrected >= units.TRANSITION_ALT_FT:
+        return ac
+    return replace(ac, alt_ft=corrected)
+
+
 def passes_filter(ac: Aircraft, distance_km: float, loc) -> bool:
     if ac.seen_s > MAX_POSITION_AGE_S or distance_km > loc.radius_km:
         return False
@@ -177,6 +197,7 @@ class _FlightBuilder:
         self.config = config
         self.clock = clock
         self.mono = mono
+        self.qnh_hpa: float | None = None   # local sea-level pressure, set by the renderer
         self._lock = threading.RLock()
         self._raw: list[Aircraft] = []
         self._raw_at = -1e18                                   # monotonic
@@ -206,9 +227,9 @@ class _FlightBuilder:
             age = now_m - self._raw_at + raw.seen_s
             if age > horizon:
                 continue
-            ac = extrapolate(raw, age, horizon)
+            ac = qnh_correct(extrapolate(raw, age, horizon), self.qnh_hpa)
             dist = geo.haversine_km(loc.lat, loc.lon, ac.lat, ac.lon)
-            if not passes_filter(raw, dist, loc):
+            if not passes_filter(ac, dist, loc):   # corrected altitude, as displayed
                 continue
             info = self._info_for(ac.hex)
             route = resolve_route(ac, self._route_for(ac.callsign), self.check_route_plausibility)

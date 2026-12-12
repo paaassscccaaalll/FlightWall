@@ -104,6 +104,7 @@
       <input type="number" min="0" max="359" step="1" inputmode="numeric" data-k="display.radar_up_deg"></label>
     <button type="button" class="btn hidden" id="radarCompass" data-t="radar_compass"></button>
     <p id="radarCompassNote" class="hint hidden"></p>
+    <label class="toggle" data-optional><input type="checkbox" data-k="display.radar_landmarks"><span><span data-t="radar_landmarks"></span><small data-t="radar_landmarks_d"></small></span></label>
   </div>
   <div class="card">
     <h2 data-t="disp_bright_title"></h2>
@@ -111,6 +112,26 @@
       <input type="range" min="1" max="70" step="1" data-k="display.brightness" id="brightness"></label>
     <p class="hint" data-t="disp_bright_hint"></p>
     <label class="toggle" data-optional><input type="checkbox" data-k="display.large_text"><span><span data-t="large_text"></span><small data-t="large_text_d"></small></span></label>
+  </div>
+  <div class="card">
+    <h2 data-t="panel_title"></h2>
+    <label class="toggle" data-optional><input type="checkbox" data-k="matrix.rotate_180"><span><span data-t="panel_rotate"></span><small data-t="panel_rotate_d"></small></span></label>
+    <p class="hint" data-t="panel_flicker_hint"></p>
+    <label class="field" data-optional><span data-t="panel_slowdown"></span>
+      <select data-k="matrix.gpio_slowdown" data-int>
+        <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+        <option value="3">3</option><option value="4">4</option><option value="5">5</option>
+      </select></label>
+    <label class="field" data-optional><span data-t="panel_refresh_limit"></span>
+      <input type="number" min="0" max="500" step="1" inputmode="numeric" data-k="matrix.limit_refresh_rate_hz"></label>
+    <label class="field" data-optional><span><span data-t="panel_pwm_bits"></span> <b class="val" data-show="matrix.pwm_bits"></b></span>
+      <input type="range" min="1" max="11" step="1" data-k="matrix.pwm_bits"></label>
+    <label class="field" data-optional><span data-t="panel_lsb"></span>
+      <input type="number" min="50" max="3000" step="1" inputmode="numeric" data-k="matrix.pwm_lsb_nanoseconds"></label>
+    <label class="field" data-optional><span data-t="panel_rgb"></span>
+      <select data-k="matrix.led_rgb_sequence">
+        <option>RGB</option><option>RBG</option><option>GRB</option><option>GBR</option><option>BRG</option><option>BGR</option>
+      </select></label>
   </div>
   <div class="card">
     <h2 data-t="disp_units_title"></h2>
