@@ -1,6 +1,6 @@
 # /etc/sudoers.d/flightwall — the only privileged commands the web UI may run.
 # (WiFi changes go through NetworkManager + polkit, see polkit-flightwall.rules)
-flightwall ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
-flightwall ALL=(root) NOPASSWD: /usr/bin/systemctl restart flightwall-renderer
-flightwall ALL=(root) NOPASSWD: /opt/flightwall/app/deploy/update.sh --check
-flightwall ALL=(root) NOPASSWD: /usr/bin/systemd-run --unit=flightwall-update --collect /opt/flightwall/app/deploy/update.sh
+flightwall-svc ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
+flightwall-svc ALL=(root) NOPASSWD: /usr/bin/systemctl restart flightwall-renderer
+flightwall-svc ALL=(root) NOPASSWD: /opt/flightwall/app/deploy/update.sh --check
+flightwall-svc ALL=(root) NOPASSWD: /usr/bin/systemd-run --unit=flightwall-update --collect /opt/flightwall/app/deploy/update.sh

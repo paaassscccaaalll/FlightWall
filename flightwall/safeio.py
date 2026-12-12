@@ -1,7 +1,7 @@
 """Reading files that a less privileged process may control.
 
 On the Pi the renderer and netwatch run as root, but read files that the web
-service user (`flightwall`) writes: the config, the secrets file and the web
+service user (`flightwall-svc`) writes: the config, the secrets file and the web
 inbox (commands, WiFi join requests). That user could replace such a file with
 a symlink to /etc/shadow or a FIFO. read_regular() refuses anything that is
 not a plain regular file reached without following a symlink, and caps the

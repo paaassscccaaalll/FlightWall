@@ -12,7 +12,7 @@ action through polkit, so nmcli is run directly as the web user, *not* via
 sudo. A sudoers rule cannot express these calls safely because SSID, password
 and addresses are variable arguments (sudoers wildcards would match anything).
 The installer installs deploy/polkit-flightwall.rules, which grants the
-`flightwall` user all org.freedesktop.NetworkManager.* actions.
+`flightwall-svc` user the few NetworkManager actions it needs.
 
 Commands issued (DEV = the WiFi device, usually wlan0; UUID = a connection UUID):
     read-only (no polkit action needed except the rescan):

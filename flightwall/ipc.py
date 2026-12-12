@@ -51,7 +51,7 @@ def _replace(tmp: str, path: Path) -> None:
 def _atomic_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
     """Atomic write. The temp file is created 0600 (mkstemp), so content is never
     readable by others before the final mode is applied; use mode=0o640 for secrets
-    (the run dir is setgid flightwall, so group = flightwall). The mode is set on
+    (the run dir is setgid flightwall-svc, so group = flightwall-svc). The mode is set on
     the open descriptor (fchmod), never by path."""
     # no fsync: run dir is tmpfs, durability is irrelevant, speed matters
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")

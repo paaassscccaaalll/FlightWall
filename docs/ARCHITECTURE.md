@@ -9,7 +9,7 @@ Status: agreed starting point (see `plan.md` for the requirements). Change it he
 | Language | Python 3.11+ everywhere (Pi OS Bookworm ships 3.11, Trixie 3.13) | One codebase for renderer + web; Pillow renders 128×64 frames at 30 fps easily on a Cortex-A53. |
 | Matrix | hzeller `rpi-rgb-led-matrix` Python bindings; each frame is a Pillow `Image` pushed with `SetImage` onto an offscreen canvas + `SwapOnVSync` | Required by the plan; per-pixel Python calls avoided. |
 | Emulator | Own lightweight backend: same Pillow frame, no matrix; frames exported to the web UI's live preview at 10 fps (`/dev` page shows a big, fast preview) | No pygame/extra deps; the "emulator" is the real preview pipeline, so the preview is tested daily during development. |
-| Processes | `flightwall-renderer` (root, owns matrix + data fetching) and `flightwall-web` (user `flightwall`, FastAPI + uvicorn, single worker) | As suggested in the plan. The renderer drops no privileges (`drop_privileges=False`) to keep file access simple; it touches only its own dirs. |
+| Processes | `flightwall-renderer` (root, owns matrix + data fetching) and `flightwall-web` (user `flightwall-svc`, FastAPI + uvicorn, single worker) | As suggested in the plan. The renderer drops no privileges (`drop_privileges=False`) to keep file access simple; it touches only its own dirs. |
 | Shared state | `config.json` (pydantic schema in `flightwall/config.py`, atomic write); renderer polls mtime every 0.5 s | Cross-platform (works on Windows dev box), no inotify dep, under 1 s latency. |
 | Renderer → web | `/run/flightwall/frame.png` + `status.json` (tmpfs), atomic rename (`flightwall/ipc.py`) | Zero SD wear, survives either process restarting. |
 | Web → renderer | `/run/flightwall/inbox/cmd-*.json` one file per command | Same reasons; tiny surface. |
@@ -74,20 +74,22 @@ pytest
 
 ## Privilege split (file system)
 
-The renderer and netwatch run as root, the web UI as the unprivileged `flightwall`
-user. Root never writes into a directory that `flightwall` can modify, and reads
-`flightwall`-written files only through `safeio.read_regular` (no symlinks, no
+The renderer and netwatch run as root, the web UI as the unprivileged `flightwall-svc`
+user. Root never writes into a directory that `flightwall-svc` can modify, and reads
+`flightwall-svc`-written files only through `safeio.read_regular` (no symlinks, no
 FIFOs, no hard links, size-capped). Otherwise a bug in the web process could be
 turned into root (symlink tricks on files root writes or reads).
 
 | Path | Owner | Written by |
 |---|---|---|
-| `/var/lib/flightwall/config` | flightwall, 2770 | web: `config.json`; admin: `secrets.json` |
+| `/var/lib/flightwall/config` | flightwall-svc, 2770 | web: `config.json`; admin: `secrets.json` |
 | `/var/lib/flightwall/cache` | root, 0755 | renderer: data caches, logos, fonts |
 | `/var/lib/flightwall/state` | root, 0700 | netwatch: hotspot password |
-| `/run/flightwall` | root:flightwall, 2755 | renderer/netwatch/update.sh: frame, status, network, scan, update state |
-| `/run/flightwall/inbox` | flightwall, 2770 | web: commands, WiFi join request, activity heartbeat, "update starting" |
+| `/run/flightwall` | root:flightwall-svc, 2755 | renderer/netwatch/update.sh: frame, status, network, scan, update state |
+| `/run/flightwall/inbox` | flightwall-svc, 2770 | web: commands, WiFi join request, activity heartbeat, "update starting" |
 
 update.sh keeps its rollback data in a fresh `mktemp -d` under `/run` (root only).
+The service account is `flightwall-svc`, not `flightwall`: that is a common
+login name, and a login user's sudo rights must never reach the web UI.
 The polkit rule grants the web user only WiFi scan, system-connection changes and
 network control. All three units use systemd sandboxing (ProtectSystem/Home, PrivateTmp).

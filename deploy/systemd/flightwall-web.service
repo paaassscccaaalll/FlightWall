@@ -5,8 +5,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-User=flightwall
-Group=flightwall
+User=flightwall-svc
+Group=flightwall-svc
 EnvironmentFile=/etc/default/flightwall
 ExecStart=/opt/flightwall/venv/bin/python -m flightwall.web.app --host 0.0.0.0 --port 80
 WorkingDirectory=/opt/flightwall/app

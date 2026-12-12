@@ -2,7 +2,7 @@
 
 On the Pi (set via systemd Environment=). Privilege split: root services
 (renderer, netwatch, updater) write only into root-owned directories; the web
-user (`flightwall`) writes only into its own config dir and inbox, which root
+user (`flightwall-svc`) writes only into its own config dir and inbox, which root
 reads with safeio.read_regular (no symlinks, size-capped).
     FLIGHTWALL_CONFIG_DIR=/var/lib/flightwall/config  web-owned: config.json, secrets.json
     FLIGHTWALL_CACHE_DIR=/var/lib/flightwall/cache    root-owned persistent caches

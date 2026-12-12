@@ -24,17 +24,16 @@ MATRIX_REPO=https://github.com/hzeller/rpi-rgb-led-matrix.git
 # (pyproject.toml, scikit-build-core + cython). Override with MATRIX_REF=<sha|branch>.
 MATRIX_REF="${MATRIX_REF:-0669a0e0257104a5da40d41aa81b5b07ebdac209}"
 DATA=/var/lib/flightwall
-SVC_USER=flightwall
+SVC_USER=flightwall-svc   # service account of the web UI (not 'flightwall': people often pick that as their login name)
 
 log()  { printf '\n\033[1;33m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
-# the web UI runs as a locked-down system user; if a person's login account has
-# that name (e.g. chosen in Raspberry Pi Imager), the web UI would get its sudo rights
+# the web UI runs as a locked-down system account; a login user of that name would
+# hand the web UI its sudo rights
 if id -u $SVC_USER >/dev/null 2>&1 && [ "$(id -u $SVC_USER)" -ge 1000 ]; then
-    die "a login user named '$SVC_USER' exists. FlightWall needs that name for its own
-service account. Create your login user with another name (e.g. 'admin') in Raspberry Pi Imager."
+    die "a login user named '$SVC_USER' exists; FlightWall needs that name for its service account"
 fi
 grep -qi raspberry /proc/device-tree/model 2>/dev/null || die "this is not a Raspberry Pi"
 
@@ -88,8 +87,14 @@ log "Building the LED matrix library (takes several minutes on a Pi 3)"
 if [ ! -d $MATRIX_SRC/.git ]; then git clone -q $MATRIX_REPO $MATRIX_SRC; fi
 git -C $MATRIX_SRC fetch -q origin
 git -C $MATRIX_SRC checkout -q --detach "$MATRIX_REF"
-$VENV/bin/pip install $MATRIX_SRC
-$VENV/bin/python -c "import rgbmatrix" || die "rgbmatrix Python bindings failed to install"
+MARK=$BASE/.matrix-built
+if $VENV/bin/python -c "import rgbmatrix" 2>/dev/null \
+   && { [ ! -f $MARK ] || [ "$(cat $MARK)" = "$MATRIX_REF" ]; }; then
+    echo "already built, skipping"
+else
+    $VENV/bin/pip install $MATRIX_SRC
+fi
+$VENV/bin/python -c "import rgbmatrix" && echo "$MATRIX_REF" > $MARK || die "rgbmatrix Python bindings failed to install"
 
 # ------------------------------------------------------------------ boot config
 log "Configuring boot options (audio off, isolcpus=3)"

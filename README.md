@@ -11,7 +11,7 @@ Hardware: Raspberry Pi 3 Model A+, Adafruit RGB Matrix Bonnet (#3211 or a clone,
 1. Install **Raspberry Pi Imager** and choose **Raspberry Pi OS Lite (64-bit)**.
 2. Open the settings (⚙ / "Edit settings") and set:
    - hostname `flightwall`
-   - a username and password of your choice (any name except `flightwall`: the display reserves that one for itself)
+   - a username and password of your choice
    - the WiFi name and password, plus the WiFi country (e.g. `CH`)
    - under *Services*, enable **SSH**
 3. Write the card, put it in the Pi and power it up. Wait about 2 minutes.
@@ -99,7 +99,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it is built, and [docs/
 | Service | Role |
 |---|---|
 | `flightwall-renderer` | Drives the panel, fetches flight data (root) |
-| `flightwall-web` | Configuration website on port 80 (user `flightwall`) |
+| `flightwall-web` | Configuration website on port 80 (service user `flightwall-svc`) |
 | `flightwall-netwatch` | WiFi watchdog and setup hotspot |
 
 Paths:

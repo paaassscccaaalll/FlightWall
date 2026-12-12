@@ -334,7 +334,7 @@ class Publisher:
     def __call__(self, mode: str, ssid: str | None, ip: str | None, hs_ssid: str) -> None:
         _write("network.json", {"mode": mode, "ssid": ssid, "ip": ip, "hotspot_ssid": hs_ssid,
                                 "hotspot_password": self.hs_pw, "ts": time.time(), "join": self.join},
-               mode=0o640)  # contains the hotspot password: root + group flightwall only
+               mode=0o640)  # contains the hotspot password: root + group flightwall-svc only
 
 
 def read_network_state() -> dict:
