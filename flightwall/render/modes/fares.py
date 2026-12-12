@@ -264,7 +264,7 @@ class FaresScreen(Screen):
         r = f.route
         oc = fi.airport_city(r.origin if r else None)
         dc = fi.airport_city(r.destination if r else None)
-        cities = f"{oc} - {dc}" if (oc and dc) else (oc or dc)
+        cities = fi.from_to(oc, dc)
         if cities:
             city_col = draw.readable(draw.scale(pal.secondary, 0.62))
             if large:

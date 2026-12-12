@@ -100,3 +100,11 @@ def test_provider_marks_geometric_fallback():
     assert a.alt_ft == 3000 and a.alt_geometric
     b = parse({"hex": "abc123", "lat": 47.0, "lon": 8.0, "alt_baro": 3000, "alt_geom": 3100}, "test")
     assert b.alt_ft == 3000 and not b.alt_geometric
+
+
+def test_city_line_says_from_and_to():
+    from flightwall.render import flightinfo as fi
+    assert fi.from_to("Leipzig", "Heraklion") == "from Leipzig to Heraklion"
+    assert fi.from_to("Leipzig", None) == "from Leipzig"
+    assert fi.from_to(None, "Heraklion") == "to Heraklion"
+    assert fi.from_to(None, None) == ""

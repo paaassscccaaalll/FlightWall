@@ -3,7 +3,7 @@
     +--------------------------------------------------------------+
     | [LX] SWISS                                         LX 318    |  header
     | ZRH --> LHR                                         (plane)  |  route (big)
-    | Zurich - London  (scrolls if too long)                       |  cities
+    | from Zurich to London  (scrolls if too long)                       |  cities
     | A20N    FL350^    452KT    12NM                              |  details
     | HB-JDA            . o . .                 AIRBUS A320NEO     |  footer
     +--------------------------------------------------------------+
@@ -122,7 +122,7 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
         draw.text(img, ax + 13 + 3, route_y, d_code or "???", big, pal.secondary if d_code else pal.muted)
         oc = fi.airport_city(r.origin if r else None)
         dc = fi.airport_city(r.destination if r else None)
-        cities = f"{oc} - {dc}" if (oc and dc) else (oc or dc)
+        cities = fi.from_to(oc, dc)
         if cities:
             draw.Marquee(small, W - 4, speed=16, pause=2.5).draw(
                 img, 2, city_y, cities.upper() if large else cities, city_col, t)

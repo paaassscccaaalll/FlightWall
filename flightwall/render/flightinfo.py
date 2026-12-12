@@ -169,3 +169,14 @@ def is_emergency(f: Flight) -> bool:
 def squawk_meaning(sq: str | None) -> str:
     # deliberately sober wording (it is a living-room display)
     return {"7600": "RADIO PROBLEM", "7700": "EMERGENCY"}.get(sq or "", "SPECIAL SQUAWK")
+
+
+def from_to(origin_city: str | None, dest_city: str | None) -> str:
+    """City line that says which way the plane goes: "from Zurich to London",
+    "from Zurich" or "to London" ("" if neither is known)."""
+    parts = []
+    if origin_city:
+        parts.append(f"from {origin_city}")
+    if dest_city:
+        parts.append(f"to {dest_city}")
+    return " ".join(parts)
