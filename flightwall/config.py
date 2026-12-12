@@ -132,8 +132,13 @@ class OpenSky(_M):
 
 class Data(_M):
     poll_seconds: int = Field(12, ge=10, le=120)
-    position_providers: list[str] = Field(default_factory=lambda: ["adsblol", "airplaneslive", "opensky"])
+    # Failover order. adsbfi: keyless, 1 req/s; adsblol: keyless 500 req/day per IP;
+    # airplaneslive: paid key only; opensky: only with client credentials.
+    # See docs/DATA_SOURCES.md.
+    position_providers: list[str] = Field(default_factory=lambda: ["adsbfi", "adsblol", "airplaneslive", "opensky"])
     opensky: OpenSky = Field(default_factory=OpenSky)
+    # Optional per-provider API keys, e.g. {"adsblol": "..."}. Stored only on the device.
+    api_keys: dict[str, str] = Field(default_factory=dict)
 
 
 class Matrix(_M):
@@ -183,6 +188,7 @@ class Config(_M):
         d = self.model_dump()
         d["security"] = {"pin_set": bool(self.security.pin_hash)}
         d["data"]["opensky"]["client_secret"] = "********" if self.data.opensky.client_secret else ""
+        d["data"]["api_keys"] = {k: "********" for k, v in self.data.api_keys.items() if v}
         return d
 
 

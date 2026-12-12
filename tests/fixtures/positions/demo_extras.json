@@ -1,0 +1,6 @@
+{"_comment":"SYNTHETIC aircraft (hand-written, not recorded) so --fake-data exercises the rare/military/emergency screens. Positions are relative to the Zurich fixtures (47.45, 8.56).",
+"ac":[
+{"hex":"896477","flight":"UAE15   ","r":"A6-EVO","t":"A388","alt_baro":6200,"gs":210.0,"track":140.0,"baro_rate":-900,"squawk":"2312","category":"A5","lat":47.52,"lon":8.47,"seen_pos":0.5,"dbFlags":0},
+{"hex":"4b7f21","flight":"SUI42   ","r":"T-786","t":"PC24","alt_baro":14000,"gs":330.0,"track":60.0,"baro_rate":0,"squawk":"5000","category":"A2","lat":47.40,"lon":8.62,"seen_pos":0.8,"dbFlags":1},
+{"hex":"4ca9f0","flight":"EZY45KX ","r":"G-EZWX","t":"A320","alt_baro":9000,"gs":250.0,"track":290.0,"baro_rate":-1200,"squawk":"7700","emergency":"general","category":"A3","lat":47.43,"lon":8.70,"seen_pos":0.3,"dbFlags":0}
+]}

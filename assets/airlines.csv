@@ -1,0 +1,1027 @@
+# Source: OpenFlights airline database (https://openflights.org/data.php), Open Database License (ODbL 1.0). Built by tools/build_airports.py
+icao,iata,name,callsign,country
+AAA,AN,Ansett Australia,ANSETT,Australia
+AAF,ZI,Aigle Azur,AIGLE AZUR,France
+AAH,AQ,Aloha Airlines,ALOHA,United States
+AAL,AA,American Airlines,AMERICAN,United States
+AAN,WD,Amsterdam Airlines,AMSTEL,Netherlands
+AAQ,,Copterline,COPTERLINE,Finland
+AAR,OZ,Asiana Airlines,ASIANA,Republic of Korea
+AAS,4K,Askari Aviation,AL-AAS,Pakistan
+AAW,8U,Afriqiyah Airways,AFRIQIYAH,Libya
+AAY,G4,Allegiant Air,ALLEGIANT,United States
+ABD,CC,Air Atlanta Icelandic,ATLANTA,Iceland
+ABI,U1,Aviabus,,Russia
+ABL,BX,Air Busan,AIR BUSAN,Republic of Korea
+ABQ,ED,Airblue,PAKBLUE,Pakistan
+ABS,9T,Transwest Air,ATHABASKA,Canada
+ABY,G9,Air Arabia,ARABIA,United Arab Emirates
+ACA,AC,Air Canada,AIR CANADA,Canada
+ACI,SB,Air Caledonie International,AIRCALIN,France
+ACP,8V,Astral Aviation,ASTRAL CARGO,Kenya
+ADE,ZY,Ada Air,ADA AIR,Albania
+ADH,AP,Air One,HERON,Italy
+ADO,HD,Hokkaido International Airlines,AIR DO,Japan
+ADR,JP,Adria Airways,ADRIA,Slovenia
+AEA,UX,Air Europa,EUROPA,Spain
+AEB,EM,Aero Benin,AEROBEN,Benin
+AEE,A3,Aegean Airlines,AEGEAN,Greece
+AEL,PE,Air Europe,AIR EUROPE,Italy
+AER,KO,Alaska Central Express,ACE AIR,United States
+AES,,ACES Colombia,ACES,Colombia
+AEU,5W,Astraeus,FLYSTAR,United Kingdom
+AEW,VV,Aerosvit Airlines,AEROSVIT,Ukraine
+AEY,I9,Air Italy,AIR ITALY,Italy
+AFG,FG,Ariana Afghan Airlines,ARIANA,Afghanistan
+AFL,SU,Aeroflot Russian Airlines,AEROFLOT,Russia
+AFR,AF,Air France,AIRFRANS,France
+AGV,7T,Air Glaciers,AIR GLACIERS,Switzerland
+AGX,,Aviogenex,GENEX,Serbia
+AHO,HH,Air Hamburg (AHO),AIR HAMBURG,Germany
+AHY,J2,Azerbaijan Airlines,AZAL,Azerbaijan
+AIA,U3,Avies,AVIES,Estonia
+AIC,AI,Air India Limited,AIRINDIA,India
+AIO,,United States Air Force,AIR CHIEF,United States
+AIQ,FD,Thai AirAsia,THAI ASIA,Thailand
+AIR,,Airlift International,AIRLIFT,United States
+AIZ,IZ,Arkia Israel Airlines,ARKIA,Israel
+AJM,JM,Air Jamaica,JAMAICA,Jamaica
+AJX,NQ,Air Japan,AIR JAPAN,Japan
+AKA,,Air Korea Co. Ltd.,,Republic of Korea
+AKL,4A,Air Kiribati,,Kiribati
+ALK,UL,SriLankan Airlines,SRILANKAN,Sri Lanka
+ALO,,Allegheny Commuter Airlines,ALLEGHENY,United States
+AMC,KM,Air Malta,AIR MALTA,Malta
+AML,QM,Air Malawi,MALAWI,Malawi
+AMT,,ATA Airlines,AMTRAN,United States
+AMU,NX,Air Macau,AIR MACAO,Macao
+AMV,,AMC Airlines,,Egypt
+AMX,AM,AeroMéxico,AEROMEXICO,Mexico
+ANA,NH,All Nippon Airways,ALL NIPPON,Japan
+ANE,YW,Air Nostrum,AIR NOSTRUM,Spain
+ANG,PX,Air Niugini,NUIGINI,Papua New Guinea
+ANK,EL,Air Nippon,ANK AIR,Japan
+ANO,TL,Airnorth,TOPEND,Australia
+ANT,4N,Air North Charter - Canada,AIR NORTH,Canada
+ANU,,Andalus Lineas Aereas,ANDALUS,Spain
+ANZ,NZ,Air New Zealand,NEW ZEALAND,New Zealand
+APW,JW,Arrow Air,BIG A,United States
+ARD,2B,Aerocondor,AEROCONDOR,Portugal
+ARE,4C,Aires,AEROVIAS DE INTEGRACION REGIONAL,S.A.
+ARF,GV,Aero Flight,AERO FOX,Germany
+ARG,AR,Aerolineas Argentinas,ARGENTINA,Argentina
+ARU,,Aruba Airlines,,Aruba
+ASA,AS,Alaska Airlines,INC.,ALASKA
+ASD,4D,Air Sinai,AIR SINAI,Egypt
+ASH,YV,Mesa Airlines,AIR SHUTTLE,United States
+ASL,JU,Air Serbia,AIR SERBIA,Serbia
+ASQ,EV,Atlantic Southeast Airlines,ACEY,United States
+ASZ,OB,Astrakhan Airlines,AIR ASTRAKHAN,Russia
+ATC,TC,Air Tanzania,TANZANIA,Tanzania
+ATM,FO,Airlines Of Tasmania,AIRTAS,Australia
+AUA,OS,Austrian Airlines,AUSTRIAN,Austria
+AUB,IQ,Augsburg Airways,AUGSBURG-AIR,Germany
+AUH,MO,Abu Dhabi Amiri Flight,SULTAN,United Arab Emirates
+AUI,PS,Ukraine International Airlines,UKRAINE INTERNATIONAL,Ukraine
+AUL,5N,Aeroflot-Nord,DVINA,Russia
+AUR,GR,Aurigny Air Services,AYLINE,United Kingdom
+AUT,AU,Austral Lineas Aereas,AUSTRAL,Argentina
+AVA,AV,Avianca - Aerovias Nacionales de Colombia,S.A.,AVIANCA
+AVN,NF,Air Vanuatu,AIR VAN,Vanuatu
+AWA,Y5,Asia Wings,,Kazakhstan
+AWE,HP,America West Airlines,CACTUS,United States
+AWI,ZW,Air Wisconsin,AIR WISCONSIN,United States
+AWM,AW,Asian Wings Airways,ASIAN STAR,Burma
+AWQ,QZ,Indonesia AirAsia,WAGON AIR,Indonesia
+AWU,7E,Aeroline GmbH,SYLT-AIR,Germany
+AWW,6G,Air Wales,RED DRAGON,United Kingdom
+AXB,IX,Air India Express,EXPRESS INDIA,India
+AXC,,Indochina Airlines,AIRSPUP,Vietnam
+AXE,,Air Explore,,Slovakia
+AXL,XT,Air Exel,EXEL COMMUTER,Netherlands
+AXM,AK,AirAsia,ASIAN EXPRESS,Malaysia
+AXZ,JY,Aereonautica militare,,Italy
+AYZ,3G,Atlant-Soyuz Airlines,ATLANT-SOYUZ,Russia
+AZA,AZ,Alitalia,ALITALIA,Italy
+AZN,Z8,Amaszonas,,Bolivia
+AZU,AD,Azul,,Brazil
+AZW,UM,Air Zimbabwe,AIR ZIMBABWE,Zimbabwe
+BAG,DI,dba,SPEEDWAY,Germany
+BAW,BA,British Airways,SPEEDBIRD,United Kingdom
+BBC,BG,Biman Bangladesh Airlines,BANGLADESH,Bangladesh
+BBG,,Bluebird Airways (BZ),,Greece
+BBO,F7,Flybaboo,BABOO,Switzerland
+BBR,S3,Santa Barbara Airlines,SANTA BARBARA,Venezuela
+BCC,8B,BusinessAir,,Thailand
+BCN,,Ocean Air,BLUE OCEAN,Mauritania
+BCY,WX,CityJet,CITY-IRELAND,Ireland
+BEE,BE,Flybe,JERSEY,United Kingdom
+BER,AB,Air Berlin,AIR BERLIN,Germany
+BEU,,Bateleur Air,,South Africa
+BGD,B9,Air Bangladesh,AIR BANGLA,Bangladesh
+BGY,,Bingo Airways,,Poland
+BHP,4T,Belair Airlines,BELAIR,Switzerland
+BHS,UP,Bahamasair,BAHAMAS,Bahamas
+BIE,DR,Air Mediterranee,MEDITERRANEE,France
+BIH,BS,British International Helicopters,BRINTEL,United Kingdom
+BKF,,BF-Lento OY,BAKERFLIGHT,Finland
+BKP,PG,Bangkok Airways,BANGKOK AIR,Thailand
+BLF,KF,Blue1,BLUEFIN,Finland
+BLL,,Baltic Airlines,BALTIC AIRLINES,Russia
+BLS,JV,Bearskin Lake Air Service,BEARSKIN,Canada
+BLV,B3,Bellview Airlines,BELLVIEW AIRLINES,Nigeria
+BLX,6B,TUIfly Nordic,BLUESCAN,Sweden
+BMA,BD,bmi,MIDLAND,United Kingdom
+BMI,WW,bmibaby,BABY,United Kingdom
+BMJ,CH,Bemidji Airlines,BEMIDJI,United States
+BMM,8A,Atlas Blue,ATLAS BLUE,Morocco
+BMR,,British Midland Regional,,United Kingdom
+BON,JA,Air Bosna,AIR BOSNA,Bosnia and Herzegovina
+BOT,BP,Air Botswana,BOTSWANA,Botswana
+BOV,,Boliviana de Aviacion (OB),BOLIVIANA,Bolivia
+BPA,BV,Blue Panorama Airlines,BLUE PANOROMA,Italy
+BPS,,Budapest Aircraft Services/Manx2,BASE,Hungary
+BQB,BQ,Buquebus Líneas Aéreas,,Uruguay
+BRG,8E,Bering Air,BERING AIR,United States
+BRQ,UZ,El-Buraq Air Transport,BURAQAIR,Libya
+BRS,,Brazilian Air Force,BRAZILIAN AIR FORCE,Brazil
+BRU,B2,Belavia Belarusian Airlines,BELARUS AVIA,Belarus
+BSA,BZ,Black Stallion Airways,STALLION,United States
+BSX,5B,Bassaka airlines,5B,Cambodia
+BTA,XE,ExpressJet,JET LINK,United States
+BTI,BT,Air Baltic,AIRBALTIC,Latvia
+BTM,,Air Batumi,,Georgia
+BTQ,4B,Boutique Air (Priv),,United States
+BTV,7P,Metro Batavia,BATAVIA,Indonesia
+BUB,ZB,Air Bourbon,BOURBON,Reunion
+BUR,,Air Bucharest,,Romania
+BUU,BU,Baikotovitchestrian Airlines,,American Samoa
+BVT,J8,Berjaya Air,BERJAYA,Malaysia
+BWA,BW,Caribbean Airlines,CARIBBEAN AIRLINES,Trinidad and Tobago
+BWG,QW,Blue Wings,BLUE WINGS,Germany
+BZE,GB,BRAZIL AIR,BRAZIL AIR,Brazil
+BZH,DB,Brit Air,BRITAIR,France
+CAI,,Corendon Airlines,CORENDON,Turkey
+CAL,CI,China Airlines,DYNASTY,Taiwan
+CAN,,Crest Aviation,CREST,United Kingdom
+CAP,C2,CanXplorer,,Canada
+CAW,MN,Comair,COMMERCIAL,South Africa
+CAY,KX,Cayman Airways,CAYMAN,Cayman Islands
+CBG,,GX Airlines,SPRAY,China
+CCA,CA,Air China,AIR CHINA,China
+CCB,,CARICOM AIRWAYS (BARBADOS) INC.,,Barbados
+CCC,CB,CCML Airlines,,Colombia
+CCG,,Central Connect Airlines,,Czech Republic
+CCM,XK,Corse-Mediterranee,CORSICA,France
+CDG,SC,Shandong Airlines,SHANDONG,China
+CDN,CP,Canadian Airlines,CANADIAN,Canada
+CDP,Q6,Aero Condor Peru,CONDOR-PERU,Peru
+CEB,5J,Cebu Pacific,CEBU AIR,Philippines
+CEL,,CEIBA Intercontinental,CEIBA LINE,Equatorial Guinea
+CEO,,Comfort Express Virtual Charters,,United States
+CES,MU,China Eastern Airlines,CHINA EASTERN,China
+CEY,,Air Century,,Dominican Republic
+CFE,CJ,BA CityFlyer,FLYER,United Kingdom
+CFG,DE,Condor Flugdienst,CONDOR,Germany
+CGK,,Click Airways,CLICK AIR,Kyrgyzstan
+CGP,8L,Cargo Plus Aviation,,United Arab Emirates
+CHB,PN,West Air China,WEST CHINA,China
+CHH,HU,Hainan Airlines,HAINAN,China
+CHP,6A,Consorcio Aviaxsa,AVIACSA,Mexico
+CHQ,RP,Chautauqua Airlines,CHAUTAUQUA,United States
+CHW,,Charter Air,CHARTER WIEN,Austria
+CIF,1F,CB Airways UK ( Interliging Flights ),,United Kingdom
+CIM,QI,Cimber Air,CIMBER,Denmark
+CIX,G3,City Connexion Airlines,CONNEXION,Burundi
+CJC,9L,Colgan Air,COLGAN,United States
+CLH,CL,Lufthansa CityLine,HANSALINE,Germany
+CLI,XG,Calima Aviacion,CALIMA,Spain
+CLJ,,Cello Aviation,CELLOJET,United Kingdom
+CLW,C0,Centralwings,CENTRALWINGS,Poland
+CMI,CS,Continental Micronesia,AIR MIKE,United States
+CMP,CM,Copa Airlines,COPA,Panama
+CNF,,Canaryfly,,Spain
+CNO,,SAS Braathens,SCANOR,Norway
+COA,CO,Continental Airlines,CONTINENTAL,United States
+COE,,Comtel Air,,Austria
+COM,OH,Comair,COMAIR,United States
+CPA,CX,Cathay Pacific,CATHAY,Hong Kong SAR of China
+CPN,RV,Caspian Airlines,CASPIAN,Iran
+CPZ,CP,Compass Airlines,COMPASS ROSE,United States
+CQH,9S,Spring Airlines,AIR SPRING,China
+CQN,OQ,Chongqing Airlines,CHONG QING,China
+CRK,HX,Hong Kong Airlines,BAUHINIA,Hong Kong SAR of China
+CRL,SS,Corsairfly,CORSAIR,France
+CRO,,Crown Airways,CROWN AIRWAYS,United States
+CSA,OK,Czech Airlines,CSA-LINES,Czech Republic
+CSC,3U,Sichuan Airlines,SI CHUAN,China
+CSH,FM,Shanghai Airlines,SHANGHAI AIR,China
+CSN,CZ,China Southern Airlines,CHINA SOUTHERN,China
+CSX,,Choice Airways,,United States
+CSZ,ZH,Shenzhen Airlines,SHENZHEN AIR,China
+CTN,OU,Croatia Airlines,CROATIA,Croatia
+CUA,HR,China United Airlines,LIANHANG,China
+CUB,CU,Cubana de Aviación,CUBANA,Cuba
+CUD,,Air Cudlua,CUDLUA,United Kingdom
+CVA,CV,Air Chathams,CHATHAM,New Zealand
+CWK,KR,Comores Airlines,CONTICOM,Comoros
+CWM,CW,Air Marshall Islands,AIR MARSHALLS,Marshall Islands
+CXA,MF,Xiamen Airlines,XIAMEN AIR,China
+CYD,ZA,Access Air,CYCLONE,United States
+CYH,3Q,Yunnan Airlines,YUNNAN,China
+CYP,CY,Cyprus Airways,CYPRUS,Cyprus
+CZV,6V,Via Conectia Airlines,,Uruguay
+DAH,AH,Air Algerie,AIR ALGERIE,Algeria
+DAK,,First Flying,,Japan
+DAL,DL,Delta Air Lines,DELTA,United States
+DAO,D3,Daallo Airlines,DALO AIRLINES,Djibouti
+DAT,SN,Brussels Airlines,BEE-LINE,Belgium
+DBK,,Dubrovnik Air,SEAGULL,Croatia
+DCD,,Air 26,DUCARD,Angola
+DEA,,Delta Aerotaxi,JET SERVICE,Italy
+DHI,KI,Adam Air,ADAM SKY,Indonesia
+DJB,D8,Djibouti Airlines,DJIBOUTI AIR,Djibouti
+DKH,HO,Juneyao Airlines,JUNEYAO AIRLINES,China
+DLA,EN,Air Dolomiti,DOLOMOTI,Italy
+DLH,LH,Lufthansa,LUFTHANSA,Germany
+DME,,Royal Flight,,Russia
+DMO,E3,Domodedovo Airlines,DOMODEDOVO,Russia
+DNL,,Dutch Antilles Express,DUTCH ANTILLES,Netherlands Antilles
+DNM,,Denim Air,DENIM,Netherlands
+DNV,D9,Aeroflot-Don,DONAVIA,Russia
+DOA,DO,Dominicana de Aviaci,DOMINICANA,Dominican Republic
+DOB,QD,Dobrolet,DOBROLET,Russia
+DRD,NM,Air Madrid,ALADA AIR,Spain
+DRK,KB,Druk Air,ROYAL BHUTAN,Bhutan
+DRU,6R,Alrosa Mirny Air Enterprise,MIRNY,Russia
+DSM,4M,LAN Argentina,LAN AR,Argentina
+DSV,,Direct Aero Services,,Romania
+DSY,DH,Dennis Sky,DSY,Israel
+DTA,DT,TAAG Angola Airlines,DTA,Angola
+DTR,DX,DAT Danish Air Transport,DANISH,Denmark
+DWA,KP,Dense Airways,DENSE,United States
+DWT,0D,Darwin Airline,DARWIN,Switzerland
+DYA,,Dynamic Airways,,United States
+EAA,,Eastok Avia,,Kyrgyzstan
+EAL,EA,European Air Express,STAR WING,Germany
+EAV,13,Eastern Atlantic Virtual Airlines,EAVA,United States
+ECA,UI,Eurocypria Airlines,EUROCYPRIA,Cyprus
+ECU,,Ecuavia,ECUAVIA,Ecuador
+EDW,WK,Edelweiss Air,EDELWEISS,Switzerland
+EEA,EU,Empresa Ecuatoriana De Aviacion,ECUATORIANA,Ecuador
+EEU,GJ,Eurofly Service,EUROFLY,Italy
+EFA,EF,Far Eastern Air Transport,FAR EASTERN,Taiwan
+EFY,,EasyFly,EASYFLY,Colombia
+EGF,MQ,American Eagle Airlines,EAGLE FLIGHT,United States
+EGH,,BBN-Airways,BBN,United Kingdom
+EGS,,Eagles Airlines,EAGLES,Italy
+EHN,,East Horizon,EAST HORIZON,Afghanistan
+EIA,EZ,Evergreen International Airlines,EVERGREEN,United States
+EIN,EI,Aer Lingus,SHAMROCK,Ireland
+EJA,1I,NetJets,EXECJET,United States
+ELA,DK,Eastland Air,,Australia
+ELC,,Small Planet Airlines,,Lithuania
+ELK,,ELK Airways,,Estonia
+ELL,OV,Estonian Air,ESTONIAN,Estonia
+ELO,K2,Eurolot,EUROLOT,Poland
+ELY,LY,El Al Israel Airlines,ELAL,Israel
+ENJ,,Enerjet,ENERJET AIR,Canada
+ENY,,Envoy Air,ENVOY,United States
+ENZ,,Jota Aviation,ENZO,United Kingdom
+ERO,7L,Sun D'Or,ECHO ROMEO,Israel
+ERR,7H,Era Alaska,ERAH,United States
+ERT,B8,Eritrean Airlines,ERITREAN,Eritrea
+ESK,NE,SkyEurope,RELAX,Slovakia
+ESR,ZE,Eastar Jet,EASTAR,South Korea
+ETD,EY,Etihad Airways,ETIHAD,United Arab Emirates
+ETH,ET,Ethiopian Airlines,ETHIOPIAN,Ethiopia
+EUD,,Air Italy Egypt,,Egypt
+EUV,ES,EuropeSky,EUROPESKY,Germany
+EVA,BR,EVA Air,EVA,Taiwan
+EVC,,Comfort Express Virtual Charters Albany,COMFORT EXPRESS,United States
+EWG,EW,Eurowings,EUROWINGS,Germany
+EXS,LS,Jet2.com,CHANNEX,United Kingdom
+EZA,,Eznis Airways,EZNIS,Mongolia
+EZE,T3,Eastern Airways,EASTFLIGHT,United Kingdom
+EZY,U2,easyJet,EASY,United Kingdom
+FAB,7F,First Air,,Canada
+FBL,F1,Fly Brasil,FBL,Brazil
+FCA,DP,First Choice Airways,JETSET,United Kingdom
+FCB,,COBALT,COBALT,Cyprus
+FCM,,Flybe Finland Oy,FINNCOMM,Finland
+FDB,FZ,Fly Dubai,,United Arab Emirates
+FDD,,Feeder Airlines,,Sudan
+FEG,,FlyEgypt,,Egypt
+FFM,FY,Firefly,FIREFLY,Malaysia
+FFT,F9,Frontier Airlines,FRONTIER FLIGHT,United States
+FFV,5H,Fly540,SWIFT TANGO,Kenya
+FHE,HW,Hello,FLYHELLO,Switzerland
+FHI,FH,FlyHigh Airlines Ireland (FH),FLYHIRELAND,Ireland
+FIF,OF,Air Finland,AIR FINLAND,Finland
+FIN,AY,Finnair,FINNAIR,Finland
+FIX,,Airfix Aviation,AIRFIX,Finland
+FJI,FJ,Air Pacific,PACIFIC,Fiji
+FJM,,Fly Jamaica Airways,GREENHEART,Jamaica
+FKA,,Flying kangaroo Airline,SKIPPY,Australia
+FLB,,German Air Force - FLB,FLB,Germany
+FLG,9E,Pinnacle Airlines,FLAGSHIP,United States
+FLI,RC,Atlantic Airways,FAROELINE,Faroe Islands
+FLT,B5,Flightline,FLIGHTLINE,United Kingdom
+FLZ,QH,Air Florida,AIR FLORIDA,United States
+FNA,,Norlandair,NORLAND,Iceland
+FOS,VY,Formosa Airlines,,Taiwan
+FOX,FX,FOX Linhas Aereas,,Brazil
+FPT,PO,FlyPortugal,FLYPORTUGAL,Portugal
+FRE,FP,Freedom Air,FREEDOM,United States
+FRF,FF,Fly France,,France
+FRL,,Freedom Airlines,FREEDOM AIR,United States
+FTA,2F,Frontier Flying Service,FRONTIER-AIR,United States
+FVM,,Flugfelag Vestmannaeyja,ELEGANT,Iceland
+FWI,TX,Air Caraïbes,FRENCH WEST,France
+FWL,RF,Florida West International Airways,FLO WEST,United States
+FXI,NY,Air Iceland,FAXI,Iceland
+FXX,FU,Felix Airways,,Yemen
+FYH,,Flyhy Cargo Airlines,FLY HIGH,Thailand
+FYJ,,FLYJET,FAST JET,Poland
+FZA,,Fuzhou Airlines,,China
+FZW,,Fly Africa Zimbabwe,FRESH EXPRESS,Zimbabwe
+GAI,3R,Moskovia Airlines,GROMOV AIRLINE,Russia
+GAO,DC,Golden Air,GOLDEN,Sweden
+GAP,2P,Air Philippines,ORIENT PACIFIC,Philippines
+GBA,GF,Gulf Air Bahrain,GULF BAHRAIN,Bahrain
+GBK,GY,Gabon Airlines,GABON AIRLINES,Gabon
+GBL,GT,GB Airways,GEEBEE AIRWAYS,United Kingdom
+GCA,,Grand Cru Airlines,,Lithuania
+GCR,,Tianjin Airlines,,China
+GDC,,Grand China Air,GRAND CHINA,China
+GDR,GP,Gadair European Airlines,GADAIR,Spain
+GEC,LH,Lufthansa Cargo,LUFTHANSA CARGO,Germany
+GER,GM,German International Air Lines,,Germany
+GFA,,Gulf Air,GULF AIR,Oman
+GFG,QB,Georgian National Airlines,NATIONAL,Georgia
+GFT,,Gulfstream International Airlines,GULF FLIGHT,United States
+GFY,XX,Greenfly,,Spain
+GHB,G0,Ghana International Airlines,GHANA AIRLINES,Ghana
+GIA,GA,Garuda Indonesia,INDONESIA,Indonesia
+GIE,E4,Elysian Airlines,,Cameroon
+GIP,2U,Air Guinee Express,FUTURE EXPRESS,Guinea
+GJS,G7,GoJet Airlines,GATEWAY,United States
+GLA,ZK,Great Lakes Airlines,LAKES AIR,United States
+GLG,2K,Aerolineas Galapagos (Aerogal),AEROGAL,Ecuador
+GLO,G3,Gol Transportes Aéreos,GOL TRANSPORTE,Brazil
+GLP,GH,Globus,,Russia
+GMI,ST,Germania,GERMANIA,Germany
+GMR,,Golden Myanmar Airlines,GOLDEN MYANMAR,Burma
+GNN,,Georgian International Airlines,GEO-LINE,Georgia
+GOW,G8,Go Air,GOAIR,India
+GRL,GL,Air Greenland,GREENLAND,Denmark
+GSM,B4,Flyglobespan,GLOBESPAN,United Kingdom
+GTA,E8,City Airways,CITY AIR,Thailand
+GTI,5Y,Atlas Air,GIANT,United States
+GUY,GG,Air Guyane,GREEN BIRD,French Guiana
+GWI,4U,Germanwings,GERMAN WINGS,Germany
+GWY,U5,USA3000 Airlines,GETAWAY,United States
+GXG,GX,GermanXL,,Germany
+GZP,4G,Gazpromavia,GAZPROMAVIA,Russia
+HAG,H6,Hageland Aviation Services,HAGELAND,United States
+HAL,HA,Hawaiian Airlines,HAWAIIAN,United States
+HAM,2T,Haiti Ambassador Airlines,,Haiti
+HAY,,Hamburg Airways,,Germany
+HBH,,Hebei Airlines,HEBEI AIR,China
+HBR,,Hebradran Air Services,HEBRADRAN,United Kingdom
+HCC,,Holidays Czech Airlines,,Czech Republic
+HCW,V9,Star1 Airlines,,Lithuania
+HDA,KA,Dragonair,HONG KONG DRAGON AIRLINES,DRAGON
+HEJ,T4,Hellas Jet,HELLAS JET,Greece
+HER,UD,Hex'Air,HEX AIRLINE,France
+HFR,8H,Heli France,HELIFRANCE,France
+HHI,4R,Hamburg International,HAMBURG JET,Germany
+HKE,UO,Hong Kong Express Airways,HONGKONG SHUTTLE,Hong Kong SAR of China
+HLF,HF,Hapagfly,HAPAG LLOYD,Germany
+HLX,X3,TUIfly,YELLOW CAB,Germany
+HMR,,North American Charters,HAMMER,Canada
+HNX,HN,Hankook Airline,HNX,South Korea
+HPY,,Happy Air,,Thailand
+HRM,,Hermes Airlines,HERMES,Greece
+HSK,,Sky Europe Airlines,MATRA,Slovakia
+HTH,,Helitt Líneas Aéreas,,Spain
+HVK,,Turkish Air Force,TURKISH AIRFORCE,Turkey
+HVN,VN,Vietnam Airlines,VIET NAM AIRLINES,Vietnam
+HWY,,Highland Airways,HIWAY,United Kingdom
+HYM,HC,Himalayan Airlines,HIMALAYAN,Nepal
+HZA,BN,Horizon Airlines,,Australia
+IAA,IO,Indonesian Airlines,INDO LINES,Indonesia
+IAC,IC,Indian Airlines,INDAIR,India
+IAM,,Aeronautica Militare,ITALIAN AIRFORCE,Italy
+IAW,IA,Iraqi Airways,IRAQI,Iraq
+IBB,NT,Binter Canarias,,Spain
+IBE,IB,Iberia Airlines,IBERIA,Spain
+IBK,,Norwegian Air International (D8),NORTRANS,Norway
+IBS,I2,Iberia Express,,Spain
+IBU,I9,Indigo,INDIGO BLUE,United States
+IBX,FW,Ibex Airlines,IBEX,Japan
+ICE,FI,Icelandair,ICEAIR,Iceland
+ICL,5C,CAL Cargo Air Lines,CAL,Israel
+IDS,I5,Indonesia Sky,,Indonesia
+IDX,,Indonesa Air Aisa X,RED PHOENIX,Indonesia
+IGO,6E,IndiGo Airlines,IFLY,India
+IIA,,AIR INDOCHINE,,Vietnam
+IIR,Z5,INAVIA Internacional,,Argentina
+IKA,GI,Itek Air,ITEK-AIR,Kyrgyzstan
+ILN,D6,Interair South Africa,INLINE,South Africa
+IMP,HT,Hellenic Imperial Airways,IMPERIAL,Greece
+INE,9I,International Europe,,Spain
+IPV,PA,Parmiss Airlines (IPV),IPV,Iran
+IRA,IR,Iran Air,IRANAIR,Iran
+IRC,EP,Iran Aseman Airlines,,Iran
+IRK,Y9,Kish Air,KISHAIR,Iran
+IRM,W5,Mahan Air,MAHAN AIR,Iran
+ISK,3L,Intersky,INTERSKY,Austria
+ISR,6H,Israir,ISRAIR,Israel
+ISS,IG,Meridiana,MERAIR,Italy
+ISV,WC,Islena De Inversiones,,Honduras
+ISW,IF,Islas Airways,PINTADERA,Spain
+ISX,IP,Island Spirit,,Iceland
+ITK,ID,Interlink Airlines,INTERLINK,South Africa
+ITX,IK,Imair Airlines,IMPROTEX,Azerbaijan
+IWA,ZM,Apache Air,APACHE,United States
+IWD,TY,Iberworld,,Spain
+IXO,,OCEAN AIR CARGO,,India
+IYE,IY,Yemenia,YEMENI,Yemen
+JAA,EG,Japan Asia Airways,ASIA,Japan
+JAB,W9,Air Bagan,AIR BAGAN,Myanmar
+JAF,JF,Jetairfly,BEAUTY,Belgium
+JAI,9W,Jet Airways,JET AIRWAYS,India
+JAL,JL,Japan Airlines,JAPANAIR,Japan
+JAS,JD,Japan Air System,AIR SYSTEM,Japan
+JAZ,JO,JALways,JALWAYS,Japan
+JBA,JB,Helijet,HELIJET,Canada
+JBU,B6,JetBlue Airways,JETBLUE,United States
+JEF,,Jetflite,JETFLITE,Finland
+JET,IV,Wind Jet,GHIBLI,Italy
+JEX,JC,JAL Express,JANEX,Japan
+JFU,8J,Jet4You,ARGAN,Morocco
+JGN,,Jagson Airlines,JAGSON,India
+JJA,7C,Jeju Air,JEJU AIR,Republic of Korea
+JJP,,Jetstar Japan,ORANGE LINER,Japan
+JKK,JK,Spanair,SPANAIR,Spain
+JNA,LJ,Jin Air,JIN AIR,South Korea
+JOR,0B,Blue Air,BLUE TRANSPORT,Romania
+JOY,JR,Joy Air,JOY AIR,China
+JPU,,Jupiter Airlines,JUPITERAIR,United Arab Emirates
+JRB,,Jc royal.britannica,,United Kingdom
+JSA,3K,Jetstar Asia Airways,JETSTAR ASIA,Singapore
+JSR,JX,Jusur airways,,Egypt
+JST,JQ,Jetstar Airways,JETSTAR,Australia
+JTA,NU,Japan Transocean Air,JAI OCEAN,Japan
+JTO,NR,Jettor Airlines,JETHAPPY,Hong Kong
+JZA,QK,Air Canada Jazz,JAZZ,Canada
+JZR,J9,Jazeera Airways,JAZEERA,Kuwait
+KAC,KU,Kuwait Airways,KUWAITI,Kuwait
+KAL,KE,Korean Air,KOREANAIR,Republic of Korea
+KAP,9K,Cape Air,CAIR,United States
+KBR,K7,KoralBlue Airlines,KORAL BLUE,Egypt
+KBZ,,Air KBZ,AIR KBZ,Burma
+KCU,,Skyline Ulasim Ticaret A.S.,KOCOGLU,Turkey
+KDA,,Kendell Airlines,KENDELL,Australia
+KEA,,Korea Express Air,,South Korea
+KEN,M5,Kenmore Air,KENMORE,United States
+KFR,IT,Kingfisher Airlines,KINGFISHER,India
+KGL,7K,Kogalymavia Air Company,KOGALYM,Russia
+KGO,ZC,Korongo Airlines,KORONGO,Congo (Kinshasa)
+KHB,H8,Dalavia,DALAVIA,Russia
+KHK,KH,Kharkiv Airlines,,Ukraine
+KIL,GW,Kuban Airlines,AIR KUBAN,Russia
+KIN,,Kinloss Flying Training Unit,KINLOSS,United Kingdom
+KIS,C3,Contact Air,CONTACTAIR,Germany
+KJC,7B,Krasnojarsky Airlines,KRASNOJARSKY AIR,Russia
+KKK,KK,Atlasjet,ATLASJET,Turkey
+KLC,WA,KLM Cityhopper,CITY,Netherlands
+KLM,KL,KLM Royal Dutch Airlines,KLM,Netherlands
+KLS,,Kal Star Aviation,,Indonesia
+KMF,RQ,Kam Air,KAMGAR,Afghanistan
+KND,,Kan Air,KAN AIR,Thailand
+KNE,XY,Nas Air,NAS EXPRESS,Saudi Arabia
+KNI,KD,KD Avia,KALININGRAD AIR,Russia
+KOL,CQ,SOCHI AIR,SLOW FROG,Russia
+KOQ,K1,Kostromskie avialinii,,Russia
+KOR,JS,Air Koryo,AIR KORYO,Democratic People's Republic of Korea
+KQA,KQ,Kenya Airways,KENYA,Kenya
+KRP,V3,Carpatair,CARPATAIR,Romania
+KRY,,Russkie Krylya,,Russia
+KSM,,Kosmos,KOSMOS,Russia
+KSY,KY,KSY,KSY,Greece
+KSZ,,Sunrise Airways,,Haiti
+KUH,,Kush Air,,South Sudan
+KYA,,Alghanim,,United States
+KZK,9Y,Air Kazakhstan,KAZAKH,Kazakhstan
+KZR,KC,Air Astana,ASTANALINE,Kazakhstan
+KZU,GO,Kuzu Airlines Cargo,KUZU CARGO,Turkey
+LAA,LN,Libyan Arab Airlines,LIBAIR,Libya
+LAJ,KJ,British Mediterranean Airways,BEE MED,United Kingdom
+LAM,LM,Linhas A,MOZAMBIQUE,Mozambique
+LAN,LA,LAN Airlines,LAN,Chile
+LAO,QV,Lao Airlines,LAO,Lao Peoples Democratic Republic
+LAP,PZ,TAM Mercosur,PARAGUAYA,Paraguay
+LAV,,AlbaStar,,Spain
+LBC,LV,Albanian Airlines,ALBANIAN,Albania
+LBL,L8,Line Blue,BLUEBIRD,Germany
+LBT,BJ,Nouvel Air Tunisie,NOUVELAIR,Tunisia
+LDA,NG,Lauda Air,LAUDA AIR,Austria
+LFA,,Air Alfa,,Turkey
+LGL,LG,Luxair,LUXAIR,Luxembourg
+LGW,HE,Luftfahrtgesellschaft Walter,WALTER,Germany
+LHN,EO,Express One International,LONGHORN,United States
+LIA,LI,Leeward Islands Air Transport,LIAT,Antigua and Barbuda
+LIL,TE,FlyLal,LITHUANIA AIR,Lithuania
+LIX,C4,LionXpress,LIX,Cameroon
+LJJ,L4,Luchsh Airlines,RUSSIAN SKY,Russia
+LLC,,FlyLAL Charters,,Lithuania
+LLM,YL,Yamal Airlines,YAMAL,Russia
+LMM,LQ,LCM AIRLINES,,Russia
+LMU,UJ,AlMasria Universal Airlines,ALMASRIA,Egypt
+LNE,XL,Aerolane,LAN ECUADOR,Ecuador
+LNI,JT,Lion Mentari Airlines,LION INTER,Indonesia
+LOC,ZQ,Locair,LOCAIR,United States
+LOF,AX,Trans States Airlines,WATERSKI,United States
+LOO,PQ,LSM Airlines,SLOWBIRD,Russia
+LOT,LO,LOT Polish Airlines,POLLOT,Poland
+LPE,LP,LAN Peru,LANPERU,Peru
+LPR,MJ,L,LAPA,Argentina
+LRC,LR,LACSA,LACSA,Costa Rica
+LTC,,LatCharter,LATCHARTER,Latvia
+LTD,,Southern Airways Express,LIGHTSPEED,United States
+LTE,XO,LTE International Airways,FUN JET,Spain
+LTO,L3,LTU Austria,BILLA TRANSPORT,Austria
+LTR,L5,Lufttransport,LUFT TRANSPORT,Norway
+LTU,LT,Air Lituanica,LITUANICA,Lithuania
+LTY,LE,Liberty Airways,,United States
+LUR,TD,Atlantis European Airways,,Armenia
+LXP,LU,LAN Express,LANEX,Chile
+LXR,LK,Air Luxor,AIRLUXOR,Portugal
+LZB,FB,Bulgaria Air,FLYING BULGARIA,Bulgaria
+MAA,M7,MasAir,MAS CARGA,Mexico
+MAC,R5,Malta Air Charter,MALTA CHARTER,Malta
+MAH,MA,Malév,MALEV,Hungary
+MAI,L6,Mauritania Airlines International,,Mauritania
+MAK,IN,MAT Macedonian Airlines,MAKAVIO,Macedonia
+MAL,,Morningstar Air Express,MORNINGSTAR,Canada
+MAS,MH,Malaysia Airlines,MALAYSIAN,Malaysia
+MAU,MK,Air Mauritius,AIRMAURITIUS,Mauritius
+MAV,ML,Maldivo Airlines,MALDIVO,Maldives
+MCA,,MCA Airlines,CALSON,Sweden
+MCK,CC,Macair Airlines,,Australia
+MDA,AE,Mandarin Airlines,MANDARIN,Taiwan
+MDG,MD,Air Madagascar,AIR MADAGASCAR,Madagascar
+MDL,RI,Mandala Airlines,MANDALA,Indonesia
+MDO,D1,Domenican Airlines,DOMENICAN,Dominican Republic
+MDP,,Medallion Air,MEDALS,Romania
+MDV,2M,Moldavian Airlines,MOLDAVIAN,Moldova
+MDW,JI,Midway Airlines,MIDWAY,United States
+MEA,ME,Middle East Airlines,CEDAR JET,Lebanon
+MEP,YX,Midwest Airlines,,United States
+MES,XJ,Mesaba Airlines,MESABA,United States
+MGL,OM,MIAT Mongolian Airlines,MONGOL AIR,Mongolia
+MGX,YM,Montenegro Airlines,MONTAIR,Montenegro
+MIC,,Mint Airways,,Spain
+MJG,DF,Michael Airlines,MJG,Puerto Rico
+MJP,,Air Majoro,AIR MAJORO,Peru
+MJX,4L,Euroline,GEO-LINE,Georgia
+MKD,6F,MAT Airways,,Macedonia
+MKG,P8,Air Mekong,AIR MEKONG,Vietnam
+MKU,WP,Island Air (WP),,United States
+MLA,Q5,40-Mile Air,MILE-AIR,United States
+MLD,9U,Air Moldova,AIR MOLDOVA,Moldova
+MMM,8M,Myanmar Airways International,ASSIGNMENT POSTPONED,Myanmar
+MNA,MZ,Merpati Nusantara Airlines,MERPATI,Indonesia
+MNB,MB,MNG Airlines,BLACK SEA,Turkey
+MNO,JE,Mango,TULCA,South Africa
+MNP,SM,Spirit of Manila Airlines,MANILA SKY,Philippines
+MON,ZB,Monarch Airlines,MONARCH,United Kingdom
+MOV,NN,VIM Airlines,MOV AIR,Russia
+MPD,A7,Air Plus Comet,RED COMET,Spain
+MPE,5T,Canadian North,EMPRESS,Canada
+MPH,MP,Martinair,MARTINAIR,Netherlands
+MRS,Y8,Marusya Airways,SNOWBALL,Russia
+MSE,,EgyptAir Express,EGYPTAIR EXPRESS,Egypt
+MSI,M9,Motor Sich,MOTOR SICH,Ukraine
+MSR,MS,Egyptair,EGYPTAIR,Egypt
+MTW,,Mauritania Airways,MAURITANIA AIRWAYS,Mauritania
+MVD,KV,Kavminvodyavia,AIR MINVODY,Russia
+MWA,MY,Midwest Airlines (Egypt),,Egypt
+MWI,,Malaysia Wings,MWI,Malaysia
+MXA,MX,Mexicana de Aviaci,MEXICANA,Mexico
+MXD,OD,Malindo Air,MALINDO,Malaysia
+MXI,I6,MexicanaLink,LINK,Mexico
+MXL,8M,Maxair,MAXAIR,Sweden
+MYA,,Myflug,MYFLUG,Iceland
+MYD,MW,Maya Island Air,MYLAND,Belize
+MYP,,Mann Yadanarpon Airlines,MANN ROYAL,Burma
+MYT,VZ,MyTravel Airways,KESTREL,United Kingdom
+NAK,Q9,Arik Niger,,Niger
+NAS,UE,Nasair,NASAIRWAYS,Eritrea
+NAX,DY,Norwegian Air Shuttle,NOR SHUTTLE,Norway
+NCF,,Norfolk County Flight College,COUNTY,United Kingdom
+NCR,N8,National Air Cargo,,United States
+NDC,LF,FlyNordic,NORDIC,Sweden
+NDN,,Transportes Aereos Cielos Andinos,ANDINOS,Peru
+NEA,EJ,New England Airlines,NEW ENGLAND,United States
+NGB,NJ,Nordic Global Airlines,NORDIC GLOBAL,Finland
+NIA,NP,Nile Air,NILEBIRD,Egypt
+NIG,AJ,Aero Contractors,AEROLINE,Nigeria
+NJS,NC,National Jet Systems,NATIONAL JET,Australia
+NKF,8N,Barents AirLink,NORDFLIGHT,Sweden
+NKS,NK,Spirit Airlines,SPIRIT WINGS,United States
+NLH,DU,Norwegian Long Haul AS,NORSTAR,Norway
+NLY,HG,Niki,FLYNIKI,Austria
+NMA,,Nesma Airlines,NESMA AIRLINES,Egypt
+NMB,SW,Air Namibia,NAMIBIA,Namibia
+NMI,LW,Pacific Wings,TSUNAMI,United States
+NOK,DD,Nok Air,NOK AIR,Thailand
+NSE,9R,SATENA,SATENA,Colombia
+NTJ,2N,NextJet,NEXTJET,Sweden
+NTM,,North American Airlines,NORTHAM,Canada
+NTW,CE,Nationwide Airlines,NATIONWIDE,South Africa
+NVR,1I,Novair,NAVIGATOR,Sweden
+NWA,NW,Northwest Airlines,NORTHWEST,United States
+NXB,XB,NEXT Brasil,XB,Brazil
+NYT,,Yeti Airlines,,Nepal
+OAB,O1,Orbit Airlines Azerbaijan,ORBITAZ,Azerbaijan
+OAE,OY,Omni Air International,OMNI-EXPRESS,United States
+OAI,,Orbit International Airlines,OA,United States
+OAL,OA,Olympic Airlines,OLYMPIC,Greece
+OAN,,Orbit Atlantic Airways,,United States
+OAR,,Orbit Regional Airlines,OA,United States
+OAW,2L,Helvetic Airways,HELVETIC,Switzerland
+OBS,,Orbest,ORBEST,Portugal
+OBT,,Orbit Airlines,ORBIT,United States
+OCA,R7,Aserca Airlines,AROSCA,Venezuela
+OEA,OX,Orient Thai Airlines,ORIENT THAI,Thailand
+OGN,QO,Origin Pacific Airways,ORIGIN,New Zealand
+OHK,O8,Oasis Hong Kong Airlines,OASIS,Hong Kong
+OHY,8Q,Onur Air,ONUR AIR,Turkey
+OLA,OJ,Overland Airways,OVERLAND,Nigeria
+OLS,,Sol Lineas Aereas,FLIGHT SOL,Argentina
+OLT,OL,Ostfriesische Lufttransport,OLTRA,Germany
+OMA,WY,Oman Air,OMAN AIR,Oman
+OME,MR,Homer Air,,Germany
+ONE,O6,Oceanair,OCEANAIR,Brazil
+OOM,Z4,Zoom Airlines,ZOOM,Canada
+ORB,R2,Orenburg Airlines,ORENBURG,Russia
+ORC,OI,Orchid Airlines,,Australia
+ORG,,Orenburzhie,,Russia
+OTG,,One Two Go Airlines,THAI EXPRESS,Thailand
+OTJ,X5,Fly Romania,TENDER AIR,Romania
+OZJ,O7,Ozjet Airlines,AUSJET,Australia
+OZW,,Skywest Airlines,OZWEST,Australia
+PAL,PR,Philippine Airlines,PHILIPPINE,Philippines
+PAO,PH,Polynesian Airlines,POLYNESIAN,Samoa
+PBA,9Q,PB Air,PEEBEE AIR,Thailand
+PBD,,Pobeda,POBEDA,Russia
+PCO,8P,Pacific Coastal Airline,PASCO,Canada
+PDC,BK,Potomac Air,DISTRICT,United States
+PDT,PI,Piedmont Airlines (1948-1989),PIEDMONT,United States
+PEC,Q8,Pacific East Asia Cargo Airlines,PAC-EAST CARGO,Philippines
+PEL,OT,Aeropelican Air Services,PELICAN,Australia
+PEN,KS,Peninsula Airways,PENINSULA,United States
+PFL,,Pacific Flier,KOROR,Palau
+PGA,NI,Portugalia,PORTUGALIA,Portugal
+PGT,PC,Pegasus Airlines,SUNTURK,Turkey
+PIA,PK,Pakistan International Airlines,PAKISTAN,Pakistan
+PIC,BL,Jetstar Pacific,PACIFIC AIRLINES,Vietnam
+PKV,,Псковавиа,,Russia
+PLI,PL,Aeroper,AEROPERU,Peru
+PLR,J3,Northwestern Air,POLARIS,Canada
+PMT,U4,PMTair,MULTITRADE,Cambodia
+PMW,I7,Paramount Airways,PARAWAY,India
+PNR,PV,PAN Air,SKYJET,Spain
+POE,PD,Porter Airlines,PORTER AIR,Canada
+POT,,Polet,POLET,Russia
+PPL,OP,Air Pegasus,,India
+PPW,,Royal Phnom Penh Airways,PHNOM-PENH AIR,Cambodia
+PQW,WQ,PanAm World Airways,,United States
+PRF,PW,Precision Air,PRECISION AIR,Tanzania
+PSA,,Pacific Island Aviation,PACIFIC ISLE,United States
+PSB,,Syrian Pearl Airlines,,Syria
+PTB,,Passaredo Transportes Aereos,PASSAREDO,Brazil
+PTI,,Privatair,PRIVATAIR,Switzerland
+PUA,PU,PLUNA,PLUNA,Uruguay
+PYA,,Pouya Air,,Iran
+PYB,0P,All America BOPY,BOPY,Paraguay
+PZY,,Zapolyarie Airlines,,Russia
+QAX,C3,QatXpress,,Qatar
+QER,Q3,SOCHI AIR CHATER,RUSSIAN DOLL,Russia
+QFA,QF,Qantas,QANTAS,Australia
+QFZ,,Fars Air Qeshm,FARS AIR,Iran
+QQQ,,ENTERair,,Poland
+QTR,QR,Qatar Airways,QATARI,Qatar
+QXE,QX,Horizon Air,HORIZON AIR,United States
+RAB,RN,Rainbow Air (RAI),RAINBOW,United States
+RAC,,Icar Air,TUZLA AIR,Bosnia and Herzegovina
+RAE,YS,Régional,REGIONAL EUROPE,France
+RAM,AT,Royal Air Maroc,ROYALAIR MAROC,Morocco
+RAR,GZ,Air Rarotonga,,Cook Islands
+RAW,KG,Royal Airways,RAW,United States
+RAY,RY,Rainbow Air Canada,RAINBOW CAN,Canada
+RBA,BI,Royal Brunei Airlines,BRUNEI,Brunei
+RBG,E5,Air Arabia Egypt,,Egypt
+RBY,V2,Vision Airlines (V2),RUBY,United States
+REA,RE,Aer Arann,AER ARANN,Ireland
+REP,P7,Regional Paraguaya,REGIOPAR,Paraguay
+REU,UU,Air Austral,REUNION,France
+RFJ,RL,Royal Falcon,,Jordan
+RGG,1E,TransRussiaAirlines,,Russia
+RIT,6K,Asian Spirit,ASIAN SPIRIT,Philippines
+RJA,RJ,Royal Jordanian,JORDANIAN,Jordan
+RJD,,Rotana Jet,ROTANA,United Arab Emirates
+RKA,RK,Air Afrique,AIRAFRIC,Ivory Coast
+RLA,A5,Airlinair,AIRLINAIR,France
+RLN,QL,Aero Lanka,AERO LANKA,Sri Lanka
+RLU,,Rusline,RUSLINE AIR,Russia
+RLX,,Go2Sky,RELAX,Slovakia
+RMK,,Simrik Airlines,,Nepal
+RNA,RA,Nepal Airlines,ROYAL NEPAL,Nepal
+RNE,20,Air Salone,AIR SALONE,Sierra Leone
+RNV,U8,Armavia,ARMAVIA,Armenia
+RNX,1T,1Time Airline,NEXTIME,South Africa
+RNY,RM,Rainbow Air US,RAINBOW AIR,United States
+RON,ON,Nauru Air Corporation,AIR NAURU,Nauru
+ROT,RO,Tarom,TAROM,Romania
+RPA,RW,Republic Airlines,BRICKYARD,United States
+RPB,P5,AeroRep,AEROREPUBLICA,Colombia
+RPH,RH,Republic Express Airlines,PUBLIC EXPRESS,Indonesia
+RPO,RX,Rainbow Air Polynesia,RAINBOW AIR,United States
+RRJ,R8,AirRussia,RUSSIANCLOUD,Russia
+RSD,,Russia State Transport,STATE AERO,Russia
+RSH,S2,Air Sahara,SAHARA,India
+RSI,,Air Sunshine,AIR SUNSHINE,United States
+RSJ,,RusJet,,Russia
+RSP,,Jet Suite,RED STRIPE,United States
+RSR,BF,Aero-Service,CONGOSERV,Republic of the Congo
+RSU,5L,Aerosur,AEROSUR,Bolivia
+RSY,H5,I-Fly,RUSSIAN SKY,Russia
+RTE,,Aeronorte,LUZAVIA,Portugal
+RUE,RU,Rainbow Air Euro,RAINBOW AIR,United Kingdom
+RUS,C9,Cirrus Airlines,CIRRUS AIR,Germany
+RWD,WB,Rwandair Express,RWANDAIR,Rwanda
+RWW,ER,Fly Europa,,Spain
+RWZ,WZ,Red Wings,AIR RED,Russia
+RXA,ZL,Regional Express,REX,Australia
+RXR,RR,REXAIR VIRTUEL,REXAIR,France
+RYA,,Ryan Air Services,RYAN AIR,United States
+RYN,RD,Ryan International Airlines,RYAN INTERNATIONAL,United States
+RYR,FR,Ryanair,RYANAIR,Ireland
+RZO,S4,SATA International,AIR AZORES,Portugal
+SAA,SA,South African Airways,SPRINGBOK,South Africa
+SAE,Q4,SOCHI AIR EXPRESS,ADLER EXPRESS,Russia
+SAI,NL,Shaheen Air International,SHAHEEN AIR,Pakistan
+SAL,S0,Spike Airlines,SPIKE AIR,United States
+SAS,SK,Scandinavian Airlines System,SCANDINAVIAN,Sweden
+SAT,SP,SATA Air Acores,SATA,Portugal
+SAY,,ScotAirways,SUCKLING,United Kingdom
+SBD,S8,Snowbird Airlines,,Finland
+SBI,S7,S7 Airlines,SIBERIAN AIRLINES,Russia
+SBS,BB,Seaborne Airlines,SEABORNE,United States
+SCE,,Scenic Airlines,SCENIC,United States
+SCO,TZ,Scoot,,Singapore
+SCW,,Malmo Aviation,SCANWING,Sweden
+SCX,SY,Sun Country Airlines,SUN COUNTRY,United States
+SDI,,San Dima Air,FAREFLIGHT,United States
+SDM,FV,Rossiya-Russian Airlines,PULKOVO,Russia
+SDR,CF,City Airline,SWEDESTAR,Sweden
+SEA,,Southeast Air,SOUTHEAST AIR,United States
+SEH,G3,Sky Express,AIR CRETE,Greece
+SEJ,SG,Spicejet,SPICEJET,India
+SEN,,Sevenair,SEVENAIR,Tunisia
+SEU,SE,XL Airways France,STARWAY,France
+SEY,HM,Air Seychelles,SEYCHELLES,Seychelles
+SFJ,7G,Star Flyer,STARFLYER,Japan
+SGG,DN,Senegal Airlines,,Senegal
+SGY,N5,Skagway Air Service,SKAGWAY AIR,United States
+SHA,SH,Sharp Airlines,SHARP,Australia
+SHD,,Sahara Airlines,,Algeria
+SIA,SQ,Singapore Airlines,SINGAPORE,Singapore
+SIB,5M,Sibaviatrans,SIBAVIA,Russia
+SIH,SI,Skynet Airlines,BLUEJET,Ireland
+SJM,7R,Svyaz Rossiya,RUSSIANCONNECTY,Russia
+SJO,IJ,Spring Airlines Japan,,Japan
+SJS,76,Southjet,,United States
+SJU,UQ,Skyjet Airlines,SKYJET,Uganda
+SJY,SJ,Sriwijaya Air,SRIWIJAYA,Indonesia
+SKU,H2,Sky Airline,AEROSKY,Chile
+SKV,RS,Sky Regional,SKY REGIONAL,Canada
+SKW,OO,SkyWest,SKYWEST,United States
+SKX,JZ,Skyways Express,SKY EXPRESS,Sweden
+SKY,BC,Skymark Airlines,SKYMARK,Japan
+SLC,SO,Salsa d\\'Haiti,SALSA,Haiti
+SLI,5D,Aerolitoral,COSTERA,Mexico
+SLK,MI,SilkAir,SILKAIR,Singapore
+SLM,PY,Surinam Airways,SURINAM,Suriname
+SMJ,Z3,Avient Aviation,AVAVIA,Zimbabwe
+SMW,,Carpatair Flight Training,SMARTWINGS,Romania
+SMX,XM,Alitalia Express,ALIEXPRESS,Italy
+SMY,ZS,Sama Airlines,NAJIM,Saudi Arabia
+SNB,NB,Sterling Airlines,STERLING,Denmark
+SNC,2Q,Air Cargo Carriers,NIGHT CARGO,United States
+SNJ,6J,Skynet Asia Airways,NEWSKY,Japan
+SOA,,Southern Air Charter,,Bahamas
+SOL,IE,Solomon Airlines,SOLOMON,Solomon Islands
+SOU,,Southern Airways,SOUTHERN EXPRESS,United States
+SOV,6W,Saratov Aviation Division,SARATOV AIR,Russia
+SOZ,HZ,Sat Airlines,SATCO,Kazakhstan
+SPI,,South Pacific Island Airways,SOUTH PACIFIC,United States
+SPM,PJ,Air Saint Pierre,,France
+SQC,SQ,Singapore Airlines Cargo,SINGCARGO,Singapore
+SQH,K5,SeaPort Airlines,SASQUATCH,United States
+SRB,,Solar Air,SOLAR AIR,Thailand
+SRH,FT,Siem Reap Airways,SIEMREAP AIR,Cambodia
+SRN,,Sprintair,,Poland
+SRQ,DG,South East Asian Airlines,SEAIR,Philippines
+SRY,,ViaAir,STINGRAY,United States
+SSA,AG,All America US,,United States
+SSV,5G,Skyservice Airlines,SKYTOUR,Canada
+STP,8F,STP Airways,SAOTOME AIRWAYS,Sao Tome and Principe
+STU,FS,Servicios de Transportes A,FUEGUINO,Argentina
+SUD,SD,Sudan Airways,SUDANAIR,Sudan
+SUW,ZA,Interavia Airlines,ASTAIR,Russia
+SVA,SV,Saudi Arabian Airlines,SAUDIA,Saudi Arabia
+SVG,,SVG Air,GRENADINES,Saint Vincent and the Grenadines
+SVR,U6,Ural Airlines,SVERDLOVSK AIR,Russia
+SWA,WN,Southwest Airlines,SOUTHWEST,United States
+SWD,A4,Southern Winds Airlines,SOUTHERN WINDS,Argentina
+SWM,,Sky Angkor Airlines (ZA),SKY ANGKOR,Cambodia
+SWR,LX,Swiss International Air Lines,SWISS,Switzerland
+SWU,,Swiss European Air Lines,EUROSWISS,Switzerland
+SWV,WV,Swe Fly,FLYING SWEDE,Sweden
+SXR,XW,Sky Express,SKYSTORM,Russia
+SXS,XQ,SunExpress,SUNEXPRESS,Turkey
+SYL,R3,Aircompany Yakutia,AIR YAKUTIA,Russia
+SYR,RB,Syrian Arab Airlines,SYRIANAIR,Syrian Arab Republic
+SYX,AL,Skywalk Airlines,SKYWAY-EX,United States
+SZB,,Aerolineas heredas santa maria,,Dominican Republic
+SZZ,,SUR Lineas Aereas,,Argentina
+TAE,EQ,TAME,TAME,Ecuador
+TAH,,Air Moorea,AIR MOOREA,France
+TAK,U9,Tatarstan Airlines,TATARSTAN,Russia
+TAM,JJ,TAM Brazilian Airlines,TAM,Brazil
+TAN,,Zanair,ZANAIR,Tanzania
+TAO,VW,Aeromar,TRANS-AEROMAR,Mexico
+TAP,TP,TAP Portugal,AIR PORTUGAL,Portugal
+TAR,TU,Tunisair,TUNAIR,Tunisia
+TAT,TA,Grupo TACA,TACA-COSTARICA,Costa Rica
+TBZ,TB,TrasBrasil,,Brazil
+TCF,S5,Shuttle America,MERCURY,United States
+TCG,T2,Thai Air Cargo,THAI CARGO,Thailand
+TCV,VR,TACV,CABOVERDE,Portugal
+TCW,FQ,Thomas Cook Airlines,THOMAS COOK,Belgium
+TCX,MT,Thomas Cook Airlines,KESTREL,United Kingdom
+TDK,,Transavia Denmark,,Denmark
+TEZ,,Tez Jet Airlines,,Kyrgyzstan
+TFL,OR,Arkefly,ARKEFLY,Netherlands
+TFN,,Norwegian Aviation College,SPRIT,Norway
+TGN,,Trigana Air Service,TRIGANA,Indonesia
+TGW,TR,Tiger Airways,GO CAT,Singapore
+TGZ,A9,Georgian Airways,TAMAZI,Georgia
+THA,TG,Thai Airways International,THAI,Thailand
+THI,TI,TransHolding,,Brazil
+THK,,Turk Hava Kurumu Hava Taksi Isletmesi,HUR KUS,Turkey
+THS,TH,TransBrasil Airlines,,Brazil
+THT,TN,Air Tahiti Nui,TAHITI AIRLINES,France
+THY,TK,Turkish Airlines,TURKAIR,Turkey
+TIB,8R,TRIP Linhas A,TRIP,Brazil
+TIL,,Tajikistan International Airlines,TIL,Tajikistan
+TJA,TJ,T.J. Air,T.J. AIR,United States
+TJT,T7,Twin Jet,TWINJET,France
+TKS,,Tomsk-Avia,,Russia
+TLA,,Translift Airways,TRANSLIFT,Ireland
+TMA,TL,Trans Mediterranean Airlines,TANGO LIMA,Lebanon
+TNA,GE,TransAsia Airways,TRANSASIA,Taiwan
+TNM,3P,Tiara Air,TIARA,Aruba
+TNS,,Transilvania,,Romania
+TNU,M8,TransNusa Air,TRANSNUSA,Indonesia
+TOK,CG,Airlines PNG,BALUS,Papua New Guinea
+TOM,BY,Thomsonfly,TOMSON,United Kingdom
+TOS,PM,Tropic Air,TROPISER,Belize
+TPA,QT,TAMPA,TAMPA,Colombia
+TRA,HV,Transavia Holland,TRANSAVIA,Netherlands
+TRK,,Turkuaz Airlines,TURKU,Turkey
+TRS,FL,AirTran Airways,CITRUS,United States
+TSC,TS,Air Transat,TRANSAT,Canada
+TSO,UN,Transaero Airlines,TRANSOVIET,Russia
+TTZ,,Transair,,Canada
+TUA,T5,Turkmenistan Airlines,TURKMENISTAN,Turkmenistan
+TUI,UG,Tuninter,,Tunisia
+TUR,,ATUR,,Ecuador
+TUS,M3,ABSA - Aerolinhas Brasileiras,ABSA CARGO,Brazil
+TVF,TO,Transavia France,FRENCH SUN,France
+TVJ,,Thai Vietjet Air,THAIVIET JET,Thailand
+TVS,QS,Travel Service,SKYTRAVEL,Czech Republic
+TWB,TW,Tway Airlines,TWAY AIR,South Korea
+TWD,,Turkish Wings Domestic,TWD,Turkey
+TWN,EC,Avialeasing Aviation Company,TWINARROW,Uzbekistan
+TXW,TQ,Texas Wings,TXW,United States
+TYR,VO,Tyrolean Airways,TYROLEAN,Austria
+TYS,YO,TransHolding System,,Brazil
+UAC,,United Air Charters,UNITAIR,Zimbabwe
+UAE,EK,Emirates,EMIRATES,United Arab Emirates
+UAL,UA,United Airlines,UNITED,United States
+UAT,,Ukraine Atlantic,,Ukraine
+UAY,,University of Birmingham Air Squadron (RAF),UAY,United Kingdom
+UBA,UB,Myanma Airways,UNIONAIR,Myanmar
+UBD,4H,United Airways,UNITED BANGLADESH,Bangladesh
+UBG,,US-Bangla Airlines,,Bangladesh
+UCA,C5,CommutAir,COMMUTAIR,United States
+UDC,5D,DonbassAero,DONBASS AERO,Ukraine
+UDN,,Dniproavia,DNIEPRO,Ukraine
+UGX,QU,East African,CRANE,Uganda
+UIA,B7,Uni Air,GLORY,Taiwan
+UJX,,AtlasGlobal Ukraine,ATLAS UKRAINE,Ukraine
+UKM,UF,UM Airlines,UKRAINE MEDITERRANEE,Ukraine
+UMK,,Yuzhmashavia,YUZMASH,Ukraine
+UPA,GS,Air Foyle,FOYLE,United Kingdom
+URN,3T,Turan Air,TURAN,Azerbaijan
+USA,US,US Airways,U S AIR,United States
+USH,,US Helicopter,US-HELI,United States
+UTA,UT,UTair Aviation,UTAIR,Russia
+UTY,QQ,Alliance Airlines,UNITY,Australia
+UWW,II,LSM International,MOOSE,Russia
+UZB,HY,Uzbekistan Airways,UZBEK,Uzbekistan
+VAS,V8,ATRAN Cargo Airlines,ATRAN,Russian Federation
+VAX,ZV,V Air,,Taiwan
+VBW,2J,Air Burkina,BURKINA,Burkina Faso
+VCV,V0,Conviasa,CONVIASA,Venezuela
+VDA,VI,Volga-Dnepr Airlines,VOLGA-DNEPR,Russia
+VEX,TV,Virgin Express,VIRGIN EXPRESS,Belgium
+VFC,,Vasco Air,VASCO AIR,Vietnam
+VGN,VK,Virgin Nigeria Airways,VIRGIN NIGERIA,Nigeria
+VIA,V1,VIA Líneas Aéreas,,Argentina
+VIM,VL,Air VIA,,Bulgaria
+VIR,VS,Virgin Atlantic Airways,VIRGIN,United Kingdom
+VIS,,Vision Air International,,Pakistan
+VJC,,VietJet Air,VIETJETAIR,Vietnam
+VKH,VQ,Viking Hellas,DELPHI,Greece
+VKJ,KT,VickJet,VICKJET,France
+VLE,VE,Volare Airlines,VOLA,Italy
+VLG,VY,Vueling Airlines,VUELING,Spain
+VLK,XF,Vladivostok Air,VLADAIR,Russia
+VLM,VG,VLM Airlines,RUBENS,Belgium
+VLO,LC,Varig Log,VELOG,Brazil
+VLU,VF,Valuair,VALUAIR,Singapore
+VNP,VH,Virgin Pacific,,Fiji
+VOE,V7,VOLOTEA Airways,,Spain
+VOI,Y4,Volaris,VOLARIS,Mexico
+VOO,,Volotea,VOLOTEA,Spain
+VOZ,VA,Virgin Australia,VIRGIN,Australia
+VQI,,Flyme (VP),,Maldives
+VRD,VX,Virgin America,REDWOOD,United States
+VRN,RG,VRG Linhas Aereas,VARIG,Brazil
+VSP,VP,VASP,VASP,Brazil
+VSV,DV,Scat Air,VLASTA,Kazakhstan
+VTA,VT,Air Tahiti,AIR TAHITI,French Polynesia
+VTI,UK,Air Vistara,,India
+VUE,,AD Aviation,FLIGHTVUE,United Kingdom
+VUN,VU,Air Ivoire,AIRIVOIRE,Ivory Coast
+VVC,5Z,VivaColombia,,Colombia
+VVM,ZG,Viva Macau,JACKPOT,Macao
+VVN,47,88,,Cyprus
+VWA,YY,Virginwings,,Germany
+WAJ,,AirAsia Japan,WING ASIA,Japan
+WAL,WA,Western Airlines,WESTERN,United States
+WAU,WU,Wizz Air Ukraine,WIZZAIR UKRAINE,Ukraine
+WBA,FC,Finncomm Airlines,WESTBIRD,Finland
+WEB,WJ,WebJet Linhas A,WEB-BRASIL,Brazil
+WEN,WR,WestJet Encore,ENCORE,Canada
+WER,W4,AeroWorld,SOVET,Russia
+WFX,,Westfalia Express VA,,Germany
+WIF,WF,Widerøe,WIDEROE,Norway
+WJA,WS,WestJet,WESTJET,Canada
+WLC,2W,Welcome Air,WELCOMEAIR,Austria
+WOA,WO,World Airways,WORLD,United States
+WON,IW,Wings Air,WINGS ABADI,Indonesia
+WOW,,Air Southwest,SWALLOW,United Kingdom
+WRC,,Wind Rose Aviation,WIND ROSE,Ukraine
+WSS,W3,World Scale Airlines,,United States
+WTA,FK,Africa West,WEST TOGO,Togo
+WTJ,,Whitejets,WHITEJET,Brazil
+WVL,8Z,Wizz Air Hungary,WIZZBUL,Bulgaria
+WZZ,W6,Wizz Air,WIZZ AIR,Hungary
+XAN,78,Southjet cargo,,United States
+XAU,XA,XAIR USA,XAIR,United States
+XAX,D7,AirAsia X,XANADU,Malaysia
+XBM,,CBM America,AIRMAX,United States
+XEL,,Excel Charter,HELI EXCEL,United Kingdom
+XLA,JN,Excel Airways,EXPO,United Kingdom
+XOJ,,XOJET,,United States
+XPT,XP,XPTO,XPTO,Portugal
+XSR,,Executive AirShare,,United States
+YCC,YC,Ciel Canadien,CIEL,Canada
+YCP,CN,Canadian National Airways,CANATIONAL,Canada
+YEL,YE,Yellowtail,,United States
+YEP,,YES Airways,,Poland
+YZZ,YZ,LSM AIRLINES,MOSCOW FROG,Russia
+ZCS,77,Southjet connect,,United States
+ZNA,ZN,Zenith International Airline,ZENITH,Thailand
+ZTF,7M,Mongolian International Air Lines,MONGOL_AIR,Mongolia
+ZTT,Z6,ZABAIKAL AIRLINES,BAIKAL,Russia
+ZXY,ZX,Japan Regio,,Japan
+ZZZ,ZP,Zabaykalskii Airlines,LAKEAIR,Russia
