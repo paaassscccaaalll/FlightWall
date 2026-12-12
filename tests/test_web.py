@@ -655,6 +655,9 @@ def test_every_ui_field_exists_in_config(client):
 
     html = (webapp.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     keys = set(re.findall(r'data-k="([a-z0-9_.]+)"', html))
+    # toggles wrapped in data-optional hide themselves while the config does not have the key yet
+    optional = set(re.findall(r'data-optional><input[^>]*data-k="([a-z0-9_.]+)"', html))
+    assert optional == {"display.large_text"}
     assert {"display.radar_up_deg", "widgets.airline_logos", "widgets.fare_finder", "widgets.fare_currency",
             "data.api_keys.travelpayouts"} <= keys
     pub = client.get("/api/config").json()
@@ -665,6 +668,8 @@ def test_every_ui_field_exists_in_config(client):
             node = node[p]
         if parts[-2:-1] == ["api_keys"]:
             continue  # free-form dict: entries exist only once set
+        if k in optional and parts[-1] not in node:
+            continue
         assert parts[-1] in node, k
 
 
@@ -700,3 +705,28 @@ def test_travelpayouts_token_masked_roundtrip(client):
     assert "tp-real-token" not in exp
     client.put("/api/config", json={"data": {"api_keys": {"travelpayouts": ""}}}, headers=H)
     assert "travelpayouts" not in cfgmod.load_config().data.api_keys
+
+
+def test_large_text_toggle(client):
+    if "large_text" not in cfgmod.Display.model_fields:
+        pytest.skip("config has no display.large_text yet")
+    assert client.get("/api/config").json()["display"]["large_text"] is True
+    r = client.put("/api/config", json={"display": {"large_text": False}}, headers=H)
+    assert r.status_code == 200, r.text
+    assert cfgmod.load_config().display.large_text is False
+
+
+def test_status_passes_current_through(client):
+    flight = {"hex": "4b1234", "callsign": "TEST123", "flight": "TS123", "origin": "ZRH", "destination": "LHR"}
+    ipc.write_status({"mode": "radar", "flights": [{"hex": "abcdef", "callsign": "OTHER1"}, flight],
+                      "current": {"screen": "overhead", "flight": flight}})
+    d = client.get("/api/status").json()
+    assert d["current"] == {"screen": "overhead", "flight": flight}
+    ipc.write_status({"mode": "stats", "current": {"screen": "stats", "flight": None}})
+    assert client.get("/api/status").json()["current"]["flight"] is None
+
+
+def test_live_card_prefers_current():
+    js = (webapp.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    body = js[js.index("function renderNow"):]
+    assert "st.current" in body and body.index("st.current") < body.index("(st.flights || [])[0]")

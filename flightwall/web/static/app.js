@@ -180,6 +180,8 @@ function fill(root = document) {
   if (!cfg) return;
   $$('[data-k]', root).forEach((inp) => {
     const v = getPath(cfg, inp.dataset.k);
+    const opt = inp.closest('[data-optional]');
+    if (opt) show(opt, v !== undefined); // setting not offered by this device's software yet
     inp.classList.remove('invalid');
     if (inp.type === 'checkbox') inp.checked = !!v;
     else if (inp.type === 'radio') inp.checked = inp.value === v;
@@ -216,6 +218,7 @@ function collect(pageId, patch) {
   const page = $('#page-' + pageId);
   $$('[data-k]', page).forEach((inp) => {
     if (inp.type === 'radio' && !inp.checked) return;
+    if (inp.closest('[data-optional]') && getPath(cfg, inp.dataset.k) === undefined) return;
     setIfChanged(patch, inp.dataset.k, readInput(inp));
   });
   (collectors[pageId] || []).forEach((fn) => fn(patch));
@@ -287,8 +290,12 @@ function renderNow(st) {
   $('.led').title = st.stale ? t('live_stale') : t('live_running');
   show($('#liveStale'), !!st.stale);
   const body = $('#nowBody');
-  const f = (st.flights || [])[0];
-  const mode = st.mode ? (S['mode_' + st.mode] !== undefined ? t('mode_' + st.mode) : st.mode) : t('na');
+  /* status.current is what the panel shows right now; older renderers only send mode + flights. */
+  const cur = st.current && typeof st.current === 'object' ? st.current : null;
+  const f = cur ? (cur.flight && typeof cur.flight === 'object' ? cur.flight : null) : (st.flights || [])[0];
+  const screen = (cur && cur.screen) || st.mode;
+  const label = (s) => (S['mode_' + s] !== undefined ? t('mode_' + s) : S['screen_' + s] !== undefined ? t('screen_' + s) : s);
+  const mode = screen ? label(screen) : t('na');
   const kids = [el('div', { class: 'hint', text: t('now_mode', { mode }) })];
   if (f) {
     const name = [f.airline, f.flight || f.callsign].filter(Boolean).join(' ') || t('now_unknown_flight');
@@ -297,7 +304,7 @@ function renderNow(st) {
     kids.push(el('div', { class: 'flight', text: name }), el('div', { class: 'route', text: route }),
       el('div', { class: 'details', text: det }));
     if (f.registration) kids.push(el('small', { text: t('now_reg', { reg: f.registration }) }));
-  } else if (!st.stale) {
+  } else if (!st.stale && (!cur || st.aircraft_in_range === 0 || !(st.flights || []).length)) {
     kids.push(el('div', { text: t('now_nothing') }));
   }
   const pills = el('div', { class: 'pills' });
