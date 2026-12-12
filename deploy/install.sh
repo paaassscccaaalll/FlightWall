@@ -30,6 +30,12 @@ log()  { printf '\n\033[1;33m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
+# the web UI runs as a locked-down system user; if a person's login account has
+# that name (e.g. chosen in Raspberry Pi Imager), the web UI would get its sudo rights
+if id -u $SVC_USER >/dev/null 2>&1 && [ "$(id -u $SVC_USER)" -ge 1000 ]; then
+    die "a login user named '$SVC_USER' exists. FlightWall needs that name for its own
+service account. Create your login user with another name (e.g. 'admin') in Raspberry Pi Imager."
+fi
 grep -qi raspberry /proc/device-tree/model 2>/dev/null || die "this is not a Raspberry Pi"
 
 BOOT=/boot/firmware
