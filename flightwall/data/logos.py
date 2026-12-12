@@ -21,8 +21,10 @@ Processing for a 128x64 LED panel (process_logo):
      (flood fill, so white details inside the logo survive), drop
      near-transparent pixels
   2. crop to content, pad to a square
-  3. downscale with LANCZOS, then threshold alpha at 50 % (no muddy edges)
-  4. slight saturation boost
+  3. downscale (area average), then threshold alpha at 50 % (no muddy edges)
+  4. pixel-art snap: find the logo's few main colours on the full-size image
+     and snap every panel pixel to the nearest one (no blended edge shades);
+     slight saturation boost
   5. power/brightness cap: no channel above ~80 %, and logos that are mostly
      near-white are dimmed further (a white wordmark stays visible, but grey)
 """
@@ -48,6 +50,7 @@ from ..config import Config
 from .http import ResponseTooLarge
 from .http import fetch as http_fetch
 from .http import new_session
+from .logo_sprites import ALIASES, SPRITES, sprite
 
 log = logging.getLogger(__name__)
 
@@ -152,6 +155,84 @@ def _remove_border_background(img: Image.Image, tol: int = 40) -> Image.Image:
     return img
 
 
+PALETTE_MAX = 5              # colours kept per logo (pixel-art look)
+PALETTE_MIN_SHARE = 0.03     # colours covering less of the logo are dropped
+PALETTE_MERGE_DIST = 48      # colours closer than this are merged into the bigger one
+
+
+def _cdist(a, b) -> int:
+    """Cheap perceptual-ish RGB distance (weights roughly match luma)."""
+    dr, dg, db = a[0] - b[0], a[1] - b[1], a[2] - b[2]
+    return (3 * dr * dr + 4 * dg * dg + 2 * db * db) // 9
+
+
+def _logo_palette(img: Image.Image) -> list[tuple[int, int, int]]:
+    """The logo's main colours, biggest share first (at most PALETTE_MAX).
+    Taken from the full-size image, before downscaling blends neighbours."""
+    work = img.copy()
+    if max(work.size) > 96:
+        work.thumbnail((96, 96), Image.NEAREST)   # no blending: only real colours
+    ab = work.getchannel("A").tobytes()
+    rb = work.convert("RGB").tobytes()
+    pix = bytearray()
+    for k, a in enumerate(ab):
+        if a >= 128:
+            pix += rb[3 * k:3 * k + 3]
+    n = len(pix) // 3
+    if n == 0:
+        return []
+    strip = Image.frombytes("RGB", (n, 1), bytes(pix))
+    q = strip.quantize(colors=12, method=0)  # 0 = median cut (works on old Pillow too)
+    pal = q.getpalette() or []
+    counts = sorted(q.getcolors(n) or [], reverse=True)
+    out: list[list] = []            # [rgb, count]
+    for cnt, idx in counts:
+        rgb = tuple(pal[3 * idx:3 * idx + 3])
+        for o in out:
+            if _cdist(o[0], rgb) < PALETTE_MERGE_DIST ** 2:
+                o[1] += cnt
+                break
+        else:
+            out.append([rgb, cnt])
+    out.sort(key=lambda o: -o[1])
+    main = [o[0] for o in out if o[1] / n >= PALETTE_MIN_SHARE] or [out[0][0]]
+    # a big anti-aliased edge can outnumber a small detail colour, so blends are
+    # checked against every main colour, not just the more frequent ones
+    keep = [c for c in main if not _is_blend(c, [o for o in main if o != c])]
+    return (keep or main)[:PALETTE_MAX]
+
+
+def _is_blend(c, palette) -> bool:
+    """True if c is just an anti-aliasing mix of two (bigger) palette colours,
+    e.g. the pink edge between a red tail and a white cross."""
+    for i, a in enumerate(palette):
+        for b in palette[i + 1:]:
+            d = [b[j] - a[j] for j in range(3)]
+            ll = sum(v * v for v in d)
+            if ll == 0:
+                continue
+            t = sum((c[j] - a[j]) * d[j] for j in range(3)) / ll
+            if 0.1 <= t <= 0.9:
+                mix = tuple(a[j] + t * d[j] for j in range(3))
+                if _cdist(c, mix) < 28 ** 2:
+                    return True
+    return False
+
+
+def _snap_to_palette(rgb: Image.Image, alpha: Image.Image, palette) -> Image.Image:
+    if not palette:
+        return rgb
+    rb = bytearray(rgb.tobytes())
+    ab = alpha.tobytes()
+    for k, a in enumerate(ab):
+        if not a:
+            continue
+        p = (rb[3 * k], rb[3 * k + 1], rb[3 * k + 2])
+        best = min(palette, key=lambda c: _cdist(c, p))
+        rb[3 * k:3 * k + 3] = bytes(best)
+    return Image.frombytes("RGB", rgb.size, bytes(rb))
+
+
 def process_logo(src: Image.Image, size: int = 16, max_level: float = MAX_LEVEL) -> Image.Image | None:
     """Raw logo -> crisp, power-capped RGBA image of size x size; None if empty
     or unsafe (oversized / animated; checked before any further decoding)."""
@@ -173,13 +254,16 @@ def process_logo(src: Image.Image, size: int = 16, max_level: float = MAX_LEVEL)
     side = max(img.size)
     sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     sq.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
-    small = sq.resize((size, size), Image.LANCZOS)  # Pillow resamples RGBA premultiplied
+    small = sq.resize((size, size), Image.BOX)  # area average (RGBA premultiplied)
 
     # alpha threshold at 50 %: hard pixel edges on the LED panel
     alpha = small.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
     if not alpha.getbbox():
         return None
-    rgb = ImageEnhance.Color(small.convert("RGB")).enhance(1.25)
+    # pixel-art look: every pixel snaps to one of the logo's few real colours,
+    # so edges stay crisp instead of fading through blended in-between shades
+    rgb = _snap_to_palette(small.convert("RGB"), alpha, _logo_palette(sq))
+    rgb = ImageEnhance.Color(rgb).enhance(1.25)
 
     # brightness / power cap
     cap = int(255 * max_level)
@@ -355,7 +439,8 @@ class LogoCache:
         with self._cv:
             for c in codes:
                 c = (c or "").strip().upper()
-                if (not _IATA.match(c) or c in self._have or c in self._raw
+                c = ALIASES.get(c, c)
+                if (not _IATA.match(c) or c in SPRITES or c in self._have or c in self._raw
                         or c in self._pending or self._neg_fresh(c, now)):
                     continue
                 if len(self._pending) < MAX_PENDING:
@@ -374,6 +459,10 @@ class LogoCache:
             code = (iata or "").strip().upper()
             if not _IATA.match(code) or not (1 <= int(size) <= 256):
                 return None
+            code = ALIASES.get(code, code)
+            hand_drawn = sprite(code, int(size))
+            if hand_drawn is not None:
+                return hand_drawn
             key = (code, int(size))
             with self._cv:
                 if key in self._mem:
