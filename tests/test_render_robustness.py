@@ -50,7 +50,7 @@ class _Canvas:
         self.images = 0
         self.clears = 0
 
-    def SetImage(self, img, x=0, y=0):
+    def SetImage(self, img, x=0, y=0, unsafe=True):
         assert img.mode == "RGB"
         self.images += 1
 
@@ -396,3 +396,14 @@ def test_long_run_caches_stay_bounded(tmp_dirs, monkeypatch):
         assert info.maxsize is not None and info.currsize <= info.maxsize
     assert len(r.weather._data) <= 64
     assert threading.active_count() < 50
+
+
+def test_pillow_fast_path_only_for_matching_build(tmp_path):
+    import PIL
+    from flightwall.render.backends import pillow_fast_path_ok
+    mark = tmp_path / ".matrix-built"
+    assert not pillow_fast_path_ok(mark)                          # no marker: safe path
+    mark.write_text(f"0669a0e pillow-{PIL.__version__}\n")
+    assert pillow_fast_path_ok(mark)
+    mark.write_text("0669a0e pillow-1.0.0\n")                      # Pillow upgraded since the build
+    assert not pillow_fast_path_ok(mark)

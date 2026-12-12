@@ -87,16 +87,33 @@ log "Building the LED matrix library (takes several minutes on a Pi 3)"
 if [ ! -d $MATRIX_SRC/.git ]; then git clone -q $MATRIX_REPO $MATRIX_SRC; fi
 git -C $MATRIX_SRC fetch -q origin
 git -C $MATRIX_SRC checkout -q --detach "$MATRIX_REF"
-MARK=$BASE/.matrix-built
-if $VENV/bin/python -c "import rgbmatrix" 2>/dev/null \
-   && { [ ! -f $MARK ] || [ "$(cat $MARK)" = "$MATRIX_REF" ]; }; then
+# The fast SetImage() path reads Pillow's internal image struct, so the build needs
+# Pillow's C headers of exactly the installed Pillow version (not shipped by pip or
+# Debian). Fetch just src/libImaging of that release tag.
+PIL_VER=$($VENV/bin/python -c "import PIL; print(PIL.__version__)")
+PIL_HDR=$BASE/pillow-headers/$PIL_VER
+if [ ! -f "$PIL_HDR/Imaging.h" ]; then
+    tmp=$(mktemp -d)
+    git clone -q --depth 1 --branch "$PIL_VER" --filter=blob:none --sparse \
+        https://github.com/python-pillow/Pillow.git "$tmp/pillow"
+    git -C "$tmp/pillow" sparse-checkout set src/libImaging
+    install -d "$PIL_HDR"
+    cp "$tmp"/pillow/src/libImaging/*.h "$PIL_HDR"/
+    rm -rf "$tmp"
+fi
+[ -f "$PIL_HDR/Imaging.h" ] || die "could not fetch the Pillow $PIL_VER headers"
+
+MARK=$BASE/.matrix-built            # "<matrix commit> pillow-<version>"; read by the renderer
+WANT="$MATRIX_REF pillow-$PIL_VER"
+if $VENV/bin/python -c "import rgbmatrix" 2>/dev/null && [ "$(cat $MARK 2>/dev/null)" = "$WANT" ]; then
     echo "already built, skipping"
 else
     # one compiler at a time: parallel C++ jobs exhaust the Pi 3 A+'s 512 MB and the
     # board swaps itself into a stand-still (even SSH stops answering)
-    CMAKE_BUILD_PARALLEL_LEVEL=1 MAKEFLAGS=-j1 $VENV/bin/pip install $MATRIX_SRC
+    CPATH="$PIL_HDR" CMAKE_BUILD_PARALLEL_LEVEL=1 MAKEFLAGS=-j1 \
+        $VENV/bin/pip install --force-reinstall --no-deps $MATRIX_SRC
 fi
-$VENV/bin/python -c "import rgbmatrix" && echo "$MATRIX_REF" > $MARK || die "rgbmatrix Python bindings failed to install"
+$VENV/bin/python -c "import rgbmatrix" && echo "$WANT" > $MARK || die "rgbmatrix Python bindings failed to install"
 
 # ------------------------------------------------------------------ boot config
 log "Configuring boot options (audio off, isolcpus=3)"

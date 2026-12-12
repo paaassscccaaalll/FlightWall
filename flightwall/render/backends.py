@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import logging
 import time
+from pathlib import Path
 
 from PIL import Image
 
@@ -126,6 +127,21 @@ class EmulatorBackend(Backend):
         self.maybe_export(blank)
 
 
+MATRIX_BUILD_MARK = Path("/opt/flightwall/.matrix-built")  # written by deploy/install.sh
+
+
+def pillow_fast_path_ok(mark: Path = MATRIX_BUILD_MARK) -> bool:
+    """SetImage(unsafe=True) reads Pillow's internal image struct, whose layout
+    changes between Pillow releases. Use it only if the matrix library was built
+    against the Pillow version running now ("<commit> pillow-<version>")."""
+    import PIL
+    try:
+        built = mark.read_text(encoding="utf-8").split()
+    except OSError:
+        return False
+    return f"pillow-{PIL.__version__}" in built
+
+
 class HardwareBackend(Backend):
     """hzeller rpi-rgb-led-matrix: SetImage on an offscreen canvas + SwapOnVSync."""
 
@@ -137,6 +153,9 @@ class HardwareBackend(Backend):
         self.brightness = max(1, min(BRIGHTNESS_HARD_MAX, brightness))
         self.matrix = None
         self.canvas = None
+        self.fast_set_image = pillow_fast_path_ok()
+        if not self.fast_set_image:
+            log.warning("matrix library not built for Pillow in use: using the slower safe SetImage path")
         self._open()
 
     def _options(self):
@@ -208,7 +227,7 @@ class HardwareBackend(Backend):
         else:
             if img.mode != "RGB":
                 img = img.convert("RGB")
-            self.canvas.SetImage(img, 0, 0)
+            self.canvas.SetImage(img, 0, 0, unsafe=self.fast_set_image)
         self.canvas = self.matrix.SwapOnVSync(self.canvas)
         self.maybe_export(img if self.brightness > 0 else Image.new("RGB", img.size))
 
