@@ -1,0 +1,20 @@
+[Unit]
+Description=FlightWall web configuration UI
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=flightwall
+Group=flightwall
+EnvironmentFile=/etc/default/flightwall
+ExecStart=/opt/flightwall/venv/bin/python -m flightwall.web.app --host 0.0.0.0 --port 80
+WorkingDirectory=/opt/flightwall/app
+# bind port 80 without root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=3
+MemoryMax=100M
+
+[Install]
+WantedBy=multi-user.target

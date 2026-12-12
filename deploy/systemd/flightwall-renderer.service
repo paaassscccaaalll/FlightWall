@@ -1,0 +1,21 @@
+[Unit]
+Description=FlightWall LED matrix renderer
+After=local-fs.target network-online.target flightwall-netwatch.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# root: the matrix library needs direct GPIO/realtime access
+User=root
+EnvironmentFile=/etc/default/flightwall
+ExecStart=/opt/flightwall/venv/bin/python -m flightwall.render.app
+WorkingDirectory=/opt/flightwall/app
+Restart=always
+RestartSec=3
+Nice=-10
+# keep memory honest on a 512 MB Pi
+MemoryMax=160M
+
+[Install]
+WantedBy=multi-user.target

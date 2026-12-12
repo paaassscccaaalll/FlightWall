@@ -1,0 +1,17 @@
+[Unit]
+Description=FlightWall WiFi watchdog (setup hotspot fallback)
+After=NetworkManager.service
+Requires=NetworkManager.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile=/etc/default/flightwall
+ExecStart=/opt/flightwall/venv/bin/python -m flightwall.system.netwatch
+WorkingDirectory=/opt/flightwall/app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
