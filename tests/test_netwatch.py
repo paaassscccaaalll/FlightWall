@@ -74,3 +74,72 @@ def test_publish_and_read_state(tmp_dirs):
     pub("client", "Home", "192.168.1.20", "FlightWall-Setup")
     s = netwatch.read_network_state()
     assert s["mode"] == "client" and s["ip"] == "192.168.1.20" and s["join"] is None
+
+
+class FakeNM:
+    """Minimal NetworkManager stand-in: profiles by uuid, join succeeds only with the right psk."""
+
+    def __init__(self, correct_psk):
+        self.correct = correct_psk
+        self.profiles = {"u-home": {"name": "preconfigured", "ssid": "Home", "psk": "goodpass1"}}
+        self.active = None
+        self.n = 0
+        self.calls = []
+
+    def __call__(self, *a, timeout=20):
+        self.calls.append(a)
+        if a[:2] == ("connection", "add"):
+            self.n += 1
+            kv = dict(zip(a[2::2], a[3::2]))
+            self.profiles[f"u-new{self.n}"] = {"name": kv["con-name"], "ssid": kv["ssid"], "psk": kv.get("wifi-sec.psk", "")}
+            return 0, "added"
+        if a[:3] == ("-t", "-f", "UUID,NAME,TYPE"):
+            return 0, "\n".join(f"{u}:{p['name']}:802-11-wireless" for u, p in self.profiles.items())
+        if a[:2] == ("-g", "802-11-wireless.ssid"):
+            return 0, self.profiles.get(a[-1], {}).get("ssid", "")
+        if a[:3] == ("connection", "up", "uuid"):
+            p = self.profiles[a[3]]
+            if p["psk"] == self.correct:
+                self.active = a[3]
+                return 0, ""
+            return 4, "Error: Connection activation failed: Secrets were required, but not provided."
+        if a[:3] == ("connection", "delete", "uuid"):
+            self.profiles.pop(a[3], None)
+            return 0, ""
+        if a[:3] == ("connection", "modify", "uuid"):
+            self.profiles[a[3]]["name"] = a[-1]
+            return 0, ""
+        if a[:3] == ("-t", "-f", "GENERAL.CONNECTION,GENERAL.STATE"):
+            if self.active:
+                return 0, f"GENERAL.CONNECTION:{self.profiles[self.active]['name']}\nGENERAL.STATE:100 (connected)"
+            return 0, "GENERAL.CONNECTION:--\nGENERAL.STATE:30 (disconnected)"
+        return 0, ""
+
+
+def test_wrong_password_keeps_existing_profile(monkeypatch):
+    nm = FakeNM(correct_psk="goodpass1")
+    monkeypatch.setattr(netwatch, "nmcli", nm)
+    monkeypatch.setattr(netwatch.time, "sleep", lambda s: None)
+    ok, msg = netwatch.do_join({"ssid": "Home", "password": "typo-pass", "hidden": False})
+    assert not ok and "password" in msg
+    assert list(nm.profiles) == ["u-home"]          # good credentials untouched, temp profile removed
+    assert not any(c[:2] == ("connection", "delete") and "u-home" in c for c in nm.calls)
+
+
+def test_successful_join_replaces_old_profile_by_uuid(monkeypatch):
+    nm = FakeNM(correct_psk="newpass99")
+    monkeypatch.setattr(netwatch, "nmcli", nm)
+    monkeypatch.setattr(netwatch.time, "sleep", lambda s: None)
+    ok, _ = netwatch.do_join({"ssid": "Home", "password": "newpass99", "hidden": False})
+    assert ok
+    assert list(nm.profiles) == ["u-new1"] and nm.profiles["u-new1"]["name"] == "Home"
+
+
+def test_keyword_ssid_only_addressed_by_uuid(monkeypatch):
+    nm = FakeNM(correct_psk="secretpw")
+    monkeypatch.setattr(netwatch, "nmcli", nm)
+    monkeypatch.setattr(netwatch.time, "sleep", lambda s: None)
+    netwatch.do_join({"ssid": "help", "password": "wrongpass", "hidden": False})
+    for c in nm.calls:
+        if c[:2] in (("connection", "up"), ("connection", "delete"), ("connection", "modify")):
+            assert c[2] in ("uuid", "FlightWall-Setup"), c

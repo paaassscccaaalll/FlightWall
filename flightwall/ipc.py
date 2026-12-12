@@ -46,13 +46,16 @@ def _replace(tmp: str, path: Path) -> None:
             time.sleep(0.01)
 
 
-def _atomic_bytes(path: Path, data: bytes) -> None:
+def _atomic_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
+    """Atomic write. The temp file is created 0600 (mkstemp), so content is never
+    readable by others before the final mode is applied; use mode=0o640 for secrets
+    (the run dir is setgid flightwall, so group = flightwall)."""
     # no fsync: run dir is tmpfs, durability is irrelevant, speed matters
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, mode)
         _replace(tmp, path)
     except BaseException:
         try:

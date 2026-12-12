@@ -18,9 +18,21 @@ HEALTH_TIMEOUT=90
 SERVICES="flightwall-renderer flightwall-web flightwall-netwatch"
 
 state() {  # state <phase> <message>   (messages contain no quotes/backslashes)
-    printf '{"phase":"%s","message":"%s","ts":%s}\n' "$1" "$2" "$(date +%s)" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+    # /run/flightwall is writable by the web user: never write to a predictable name
+    # there as root (symlink attack); mktemp creates a fresh file, mv replaces the entry.
+    local tmp
+    tmp=$(mktemp "$STATE.XXXXXX") || return 0
+    printf '{"phase":"%s","message":"%s","ts":%s}\n' "$1" "$2" "$(date +%s)" > "$tmp"
+    chmod 0644 "$tmp" && mv -f "$tmp" "$STATE"
     echo "[update] $1: $2"
 }
+
+# one updater at a time (check or install); lock lives in root-only /run
+exec 9>/run/flightwall-update.lock
+if ! flock -n 9; then
+    [ "${1:-}" = "--check" ] && echo '{"error":"busy"}' && exit 1
+    echo "[update] another update is running"; exit 1
+fi
 
 cd "$APP" || exit 1
 CURRENT=$(git rev-parse --short HEAD)

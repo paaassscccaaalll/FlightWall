@@ -120,9 +120,10 @@ def active_wifi() -> tuple[str | None, str | None]:
 
 
 def ssid_of(con: str) -> str:
-    """Real SSID of a connection profile (Imager names its profile 'preconfigured')."""
-    rc, out = nmcli("-g", "802-11-wireless.ssid", "connection", "show", con)
-    return out.strip() if rc == 0 and out.strip() else con
+    """Real SSID of a connection profile (Imager names its profile 'preconfigured').
+    Looked up by UUID so profile names that are nmcli keywords can't confuse it."""
+    uuid = next((u for u, n in wifi_profiles() if n == con), None)
+    return (ssid_of_uuid(uuid) if uuid else None) or con
 
 
 def ip_of(iface: str = IFACE) -> str | None:
@@ -130,6 +131,24 @@ def ip_of(iface: str = IFACE) -> str | None:
     if rc != 0 or not out:
         return None
     return out.split("|")[0].split("/")[0].strip() or None
+
+
+def wifi_profiles() -> list[tuple[str, str]]:
+    """(uuid, name) of all saved WiFi client profiles (not the hotspot)."""
+    rc, out = nmcli("-t", "-f", "UUID,NAME,TYPE", "connection", "show")
+    if rc != 0:
+        return []
+    res = []
+    for line in out.splitlines():
+        parts = split_terse(line)
+        if len(parts) == 3 and parts[2] == "802-11-wireless" and parts[1] != HOTSPOT_CON:
+            res.append((parts[0], parts[1]))
+    return res
+
+
+def ssid_of_uuid(uuid: str) -> str | None:
+    rc, out = nmcli("-g", "802-11-wireless.ssid", "connection", "show", "uuid", uuid)
+    return out.strip() if rc == 0 and out.strip() else None
 
 
 def saved_wifi() -> list[str]:
@@ -249,20 +268,31 @@ def do_join(req: dict) -> tuple[bool, str | None]:
     log.info("joining %r on request of the web UI", ssid)
     stop_hotspot()
     time.sleep(2)
-    # a fresh profile named after the SSID; replaces an older one with the same name
-    nmcli("connection", "delete", ssid)
-    args = ["connection", "add", "type", "wifi", "ifname", IFACE, "con-name", ssid,
+    # Add under a temporary name and address it by UUID only: SSIDs like "id",
+    # "help" or a UUID would otherwise be read as nmcli keywords. Existing profiles
+    # for this SSID are kept until the new one has actually connected, so a typo
+    # never destroys working credentials.
+    tmp_name = f"fw-join-{secrets.token_hex(4)}"
+    args = ["connection", "add", "type", "wifi", "ifname", IFACE, "con-name", tmp_name,
             "ssid", ssid, "autoconnect", "yes", "connection.autoconnect-priority", "10"]
     if req["hidden"]:
         args += ["802-11-wireless.hidden", "yes"]
     if pw:
         args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", pw]
     rc, err = nmcli(*args)
-    if rc == 0:
-        rc, err = nmcli("connection", "up", ssid, timeout=JOIN_TIMEOUT)
+    new_uuid = next((u for u, n in wifi_profiles() if n == tmp_name), None) if rc == 0 else None
+    if new_uuid:
+        rc, err = nmcli("connection", "up", "uuid", new_uuid, timeout=JOIN_TIMEOUT)
+    else:
+        rc = rc or 1
     if rc == 0 and active_wifi()[1] == "client":
+        for u, n in wifi_profiles():  # now replace older profiles of the same network
+            if u != new_uuid and ssid_of_uuid(u) == ssid:
+                nmcli("connection", "delete", "uuid", u)
+        nmcli("connection", "modify", "uuid", new_uuid, "connection.id", ssid)
         return True, None
-    nmcli("connection", "delete", ssid)  # don't keep retrying a wrong password later
+    if new_uuid:
+        nmcli("connection", "delete", "uuid", new_uuid)  # don't keep retrying a wrong password
     low = (err or "").lower()
     if "secrets" in low or "password" in low or "802-1x" in low:
         msg = f"Could not join “{ssid}”: the password seems to be wrong."
@@ -275,8 +305,8 @@ def do_join(req: dict) -> tuple[bool, str | None]:
 
 # ------------------------------------------------------------------ state publishing
 
-def _write(name: str, data: dict) -> None:
-    ipc._atomic_bytes(paths.run_dir() / name, json.dumps(data).encode())
+def _write(name: str, data: dict, mode: int = 0o644) -> None:
+    ipc._atomic_bytes(paths.run_dir() / name, json.dumps(data).encode(), mode=mode)
 
 
 class Publisher:
@@ -286,7 +316,8 @@ class Publisher:
 
     def __call__(self, mode: str, ssid: str | None, ip: str | None, hs_ssid: str) -> None:
         _write("network.json", {"mode": mode, "ssid": ssid, "ip": ip, "hotspot_ssid": hs_ssid,
-                                "hotspot_password": self.hs_pw, "ts": time.time(), "join": self.join})
+                                "hotspot_password": self.hs_pw, "ts": time.time(), "join": self.join},
+               mode=0o640)  # contains the hotspot password: root + group flightwall only
 
 
 def read_network_state() -> dict:
@@ -311,11 +342,14 @@ def run() -> None:
 
         req = take_join_request()
         if req:
+            was_client = active_wifi()[1] == "client"
             pub.join = {"ssid": req["ssid"], "state": "connecting", "error": None, "ts": time.time()}
             pub("connecting", None, None, hs_ssid)
             ok, err = do_join(req)
             pub.join = {"ssid": req["ssid"], "state": "ok" if ok else "failed", "error": err, "ts": time.time()}
-            if not ok:
+            # failed while on the home WiFi: go back to it; only fall back to the hotspot
+            # if no saved network comes up
+            if not ok and not (was_client and try_saved_networks()):
                 save_scan(scan())
                 start_hotspot(hs_ssid, pub.hs_pw)
             last_retry = time.monotonic()
