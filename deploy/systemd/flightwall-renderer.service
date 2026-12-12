@@ -1,7 +1,6 @@
 [Unit]
 Description=FlightWall LED matrix renderer
-After=local-fs.target network-online.target flightwall-netwatch.service
-Wants=network-online.target
+After=local-fs.target
 StartLimitIntervalSec=0
 
 [Service]

@@ -13,18 +13,19 @@ APP=/opt/flightwall/app
 VENV=/opt/flightwall/venv
 BRANCH="${FLIGHTWALL_BRANCH:-main}"
 STATE=/run/flightwall/update.json
-HEALTH_TIMEOUT=60
+FREEZE=/var/lib/flightwall/cache/pip-freeze-before-update.txt
+HEALTH_TIMEOUT=90
+SERVICES="flightwall-renderer flightwall-web flightwall-netwatch"
 
-state() {  # state <phase> <message>
+state() {  # state <phase> <message>   (messages contain no quotes/backslashes)
     printf '{"phase":"%s","message":"%s","ts":%s}\n' "$1" "$2" "$(date +%s)" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
     echo "[update] $1: $2"
 }
 
 cd "$APP" || exit 1
-git config --global --add safe.directory "$APP" 2>/dev/null || true
 CURRENT=$(git rev-parse --short HEAD)
 
-if ! git fetch -q origin "$BRANCH"; then
+if ! timeout 60 git fetch -q origin "$BRANCH"; then
     [ "${1:-}" = "--check" ] && echo '{"error":"cannot reach update server"}' && exit 1
     state failed "Cannot reach the update server. Is the internet connected?"; exit 1
 fi
@@ -38,16 +39,22 @@ fi
 
 if [ "$CURRENT" = "$LATEST" ]; then state done "Already up to date ($CURRENT)."; exit 0; fi
 
-install_rev() {
-    git reset -q --hard "$1" && $VENV/bin/pip install -q -e "$APP"
+install_rev() {  # install_rev <rev> [freeze-file]
+    git reset -q --hard "$1" || return 1
+    if [ -n "${2:-}" ] && [ -f "$2" ]; then
+        $VENV/bin/pip install -q -r "$2" || return 1    # restore exact old dependencies
+    fi
+    # setuptools/wheel are in the venv already: no PyPI round-trip for the build backend
+    $VENV/bin/pip install -q --no-build-isolation -e "$APP" || return 1
+    bash "$APP/deploy/system-files.sh" "$APP" || return 1
 }
 
 healthy() {
-    # both services active, renderer status fresh, web answers
+    # all services active, renderer status fresh, web answers
     local deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
     sleep 10
     while [ "$(date +%s)" -lt "$deadline" ]; do
-        if systemctl is-active -q flightwall-renderer && systemctl is-active -q flightwall-web \
+        if systemctl is-active -q $SERVICES \
            && $VENV/bin/python - <<'EOF'
 import json, time, urllib.request
 s = json.load(open("/run/flightwall/status.json"))
@@ -60,20 +67,24 @@ EOF
     return 1
 }
 
-state installing "Installing $LATEST (was $CURRENT)…"
+$VENV/bin/pip freeze --exclude-editable 2>/dev/null | grep -vi "^rgbmatrix" > "$FREEZE" || rm -f "$FREEZE"
+
+state installing "Installing $LATEST (was $CURRENT)..."
 if install_rev "origin/$BRANCH"; then
-    systemctl restart flightwall-renderer flightwall-web
+    systemctl restart $SERVICES
     if healthy; then
-        # unit files / system snippets may have changed: refresh them
-        for u in "$APP"/deploy/systemd/*.service; do install -m 0644 "$u" /etc/systemd/system/; done
-        systemctl daemon-reload
         state done "Updated to $LATEST."
         exit 0
     fi
 fi
 
-state rolling_back "The new version did not start correctly; going back to $CURRENT…"
-install_rev "$CURRENT"
-systemctl restart flightwall-renderer flightwall-web
-state failed "Update failed; still running $CURRENT."
-exit 1
+state rolling_back "The new version did not start correctly; going back to $CURRENT..."
+if install_rev "$CURRENT" "$FREEZE"; then
+    systemctl restart $SERVICES
+    if healthy; then
+        state failed "Update failed; still running $CURRENT."
+        exit 1
+    fi
+fi
+state failed "Update failed and going back did not fully work. Please restart the display (unplug it for 10 seconds)."
+exit 2

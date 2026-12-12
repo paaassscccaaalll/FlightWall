@@ -1,31 +1,39 @@
 """Network watchdog: WiFi client mode with a setup-hotspot fallback.
 
-Runs as root (systemd unit flightwall-netwatch). State machine:
+Runs as root (systemd unit flightwall-netwatch). The Pi has ONE radio: while the
+setup hotspot runs, NetworkManager cannot scan, and joining a network tears the
+hotspot down. So this process owns every mode switch; the web UI only drops
+request files into the run dir.
 
-  boot ──► wait up to BOOT_GRACE s for NetworkManager to bring up a known WiFi
+State machine
+  boot ──► wait up to BOOT_GRACE s for NetworkManager to bring up a saved WiFi
              │ connected ─► CLIENT
-             │ timeout   ─► HOTSPOT (SSID config.network.hotspot_ssid, WPA2 password
-             │                       from <config_dir>/hotspot_password; shown on the panel)
-  CLIENT   ── link lost for > LOST_GRACE s ─► HOTSPOT
-  HOTSPOT  ── every RETRY_EVERY s, if no phone is connected to the hotspot and a saved
-              WiFi exists, stop the hotspot and try the saved networks for TRY_FOR s
-              (covers "router boots slower than the Pi after a power cut") ─► CLIENT or back
-  HOTSPOT  ── the web UI joined a network (nmcli connection up) ─► CLIENT
+             │ timeout   ─► scan, save scan.json, start HOTSPOT
+  CLIENT   ── link lost for > LOST_GRACE s ─► scan, HOTSPOT
+  HOTSPOT  ── every RETRY_EVERY s, unless the setup page was used in the last
+              ACTIVITY_GRACE s (and at the latest every FORCE_RETRY s): stop the
+              hotspot, rescan, try the saved networks for TRY_FOR s ─► CLIENT or HOTSPOT
+              (covers "router boots slower than the Pi after a power cut")
+  any      ── wifi_join.json request from the web UI ─► join; on failure delete
+              the new profile and restore the hotspot at once, report the error.
 
-The current state is published to <run_dir>/network.json for the renderer (IP/QR
-screen) and the web UI:
-  {"mode": "client"|"hotspot"|"connecting"|"none", "ssid": str|None, "ip": str|None,
-   "hotspot_ssid": str, "hotspot_password": str, "ts": float}
+Files in the run dir (tmpfs):
+  network.json   (written) {"mode": "client"|"hotspot"|"connecting"|"none", "ssid",
+                  "ip", "hotspot_ssid", "hotspot_password", "ts",
+                  "join": {"ssid","state": "connecting"|"ok"|"failed","error","ts"} | null}
+  scan.json      (written) {"ts", "networks": [{"ssid","signal","security"}]}
+  wifi_join.json (read+deleted) {"ssid","password","hidden","ts"}
+  web_activity   (read mtime) touched by the web app on requests
 
 Captive portal: deploy/nm-captive.conf makes NetworkManager's shared-mode dnsmasq
-answer every DNS name with the Pi's address, and the web app redirects OS
-captive-portal probes to the WiFi page.
+answer every DNS name with the Pi's address; the web app redirects OS probes.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import secrets
 import subprocess
 import time
@@ -37,22 +45,48 @@ log = logging.getLogger("flightwall.netwatch")
 
 HOTSPOT_CON = "FlightWall-Setup"
 IFACE = "wlan0"
+HOTSPOT_IP = "10.42.0.1"
 BOOT_GRACE = 60
 LOST_GRACE = 90
 RETRY_EVERY = 300
+FORCE_RETRY = 900
+ACTIVITY_GRACE = 120
 TRY_FOR = 45
-POLL = 5
+JOIN_TIMEOUT = 45
+POLL = 3
 
 _ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alikes (l/1, o/0)
 
 
+# ------------------------------------------------------------------ nmcli helpers
+
 def nmcli(*args: str, timeout: float = 20) -> tuple[int, str]:
     try:
         p = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
-        return p.returncode, p.stdout.strip()
+        if p.returncode != 0:
+            log.debug("nmcli %s -> %s: %s", args, p.returncode, p.stderr.strip())
+        return p.returncode, (p.stdout.strip() if p.returncode == 0 else p.stderr.strip())
     except (OSError, subprocess.TimeoutExpired) as e:
         log.warning("nmcli %s failed: %s", args, e)
-        return 1, ""
+        return 1, str(e)
+
+
+def split_terse(line: str) -> list[str]:
+    """Split one `nmcli -t` line on unescaped ':' and unescape '\\:' and '\\\\'."""
+    out, cur, esc = [], [], False
+    for ch in line:
+        if esc:
+            cur.append(ch)
+            esc = False
+        elif ch == "\\":
+            esc = True
+        elif ch == ":":
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return out
 
 
 def hotspot_password() -> str:
@@ -70,16 +104,25 @@ def hotspot_password() -> str:
 
 
 def active_wifi() -> tuple[str | None, str | None]:
-    """(connection name, type-of-mode) of the active connection on wlan0."""
+    """(connection name, "client"|"hotspot") active on wlan0, or (None, None)."""
     rc, out = nmcli("-t", "-f", "GENERAL.CONNECTION,GENERAL.STATE", "device", "show", IFACE)
     if rc != 0:
         return None, None
-    fields = dict(line.split(":", 1) for line in out.splitlines() if ":" in line)
+    fields = {}
+    for line in out.splitlines():
+        k, _, v = line.partition(":")
+        fields[k] = v
     con = fields.get("GENERAL.CONNECTION") or None
     state = fields.get("GENERAL.STATE", "")
     if not con or con == "--" or not state.startswith("100"):
         return None, None
     return con, ("hotspot" if con == HOTSPOT_CON else "client")
+
+
+def ssid_of(con: str) -> str:
+    """Real SSID of a connection profile (Imager names its profile 'preconfigured')."""
+    rc, out = nmcli("-g", "802-11-wireless.ssid", "connection", "show", con)
+    return out.strip() if rc == 0 and out.strip() else con
 
 
 def ip_of(iface: str = IFACE) -> str | None:
@@ -95,33 +138,55 @@ def saved_wifi() -> list[str]:
         return []
     names = []
     for line in out.splitlines():
-        name, _, typ = line.rpartition(":")
-        if typ == "802-11-wireless" and name != HOTSPOT_CON:
-            names.append(name.replace("\\:", ":"))
+        parts = split_terse(line)
+        if len(parts) == 2 and parts[1] == "802-11-wireless" and parts[0] != HOTSPOT_CON:
+            names.append(parts[0])
     return names
 
 
-def hotspot_clients() -> int:
-    """Number of stations associated with our AP (via `iw`; 0 if unknown)."""
-    try:
-        p = subprocess.run(["iw", "dev", IFACE, "station", "dump"], capture_output=True, text=True, timeout=5)
-        return p.stdout.count("Station ")
-    except (OSError, subprocess.TimeoutExpired):
-        return 0
+def scan() -> list[dict]:
+    """Rescan (only possible while NOT in AP mode) and return visible networks."""
+    rc, out = nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                    "ifname", IFACE, "--rescan", "yes", timeout=30)
+    if rc != 0:
+        return []
+    best: dict[str, dict] = {}
+    for line in out.splitlines():
+        parts = split_terse(line)
+        if len(parts) != 3 or not parts[0]:
+            continue
+        ssid, sig, sec = parts
+        sig_i = int(sig) if sig.isdigit() else 0
+        if ssid not in best or sig_i > best[ssid]["signal"]:
+            best[ssid] = {"ssid": ssid, "signal": sig_i, "security": sec or "open"}
+    return sorted(best.values(), key=lambda n: -n["signal"])
 
+
+def save_scan(networks: list[dict]) -> None:
+    if networks:  # keep the previous list rather than overwrite it with nothing
+        _write("scan.json", {"ts": time.time(), "networks": networks})
+
+
+# ------------------------------------------------------------------ hotspot
 
 def start_hotspot(ssid: str, password: str) -> bool:
     log.info("starting setup hotspot %r", ssid)
     nmcli("connection", "delete", HOTSPOT_CON)  # recreate so SSID/password changes apply
-    rc, _ = nmcli("connection", "add", "type", "wifi", "ifname", IFACE, "con-name", HOTSPOT_CON,
-                  "autoconnect", "no", "ssid", ssid,
-                  "802-11-wireless.mode", "ap", "802-11-wireless.band", "bg",
-                  "ipv4.method", "shared", "ipv4.addresses", "10.42.0.1/24",
-                  "ipv6.method", "disabled",
-                  "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password)
+    rc, err = nmcli(
+        "connection", "add", "type", "wifi", "ifname", IFACE, "con-name", HOTSPOT_CON,
+        "autoconnect", "no", "ssid", ssid,
+        "802-11-wireless.mode", "ap", "802-11-wireless.band", "bg", "802-11-wireless.channel", "6",
+        "ipv4.method", "shared", "ipv4.addresses", f"{HOTSPOT_IP}/24", "ipv6.method", "disabled",
+        # WPA2-only (like `nmcli device wifi hotspot`); PMF off: brcmfmac AP is flaky with it
+        "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.proto", "rsn",
+        "wifi-sec.pairwise", "ccmp", "wifi-sec.group", "ccmp", "wifi-sec.pmf", "disable",
+        "wifi-sec.psk", password)
     if rc != 0:
+        log.error("creating hotspot failed: %s", err)
         return False
-    rc, _ = nmcli("connection", "up", HOTSPOT_CON, timeout=40)
+    rc, err = nmcli("connection", "up", HOTSPOT_CON, timeout=40)
+    if rc != 0:
+        log.error("starting hotspot failed: %s", err)
     return rc == 0
 
 
@@ -131,21 +196,97 @@ def stop_hotspot() -> None:
 
 def try_saved_networks() -> bool:
     """Let NetworkManager autoconnect to any saved network; wait up to TRY_FOR s."""
-    nmcli("device", "wifi", "rescan", timeout=15)
+    save_scan(scan())
     nmcli("device", "connect", IFACE, timeout=TRY_FOR)
     deadline = time.monotonic() + TRY_FOR
     while time.monotonic() < deadline:
-        con, mode = active_wifi()
-        if mode == "client":
+        if active_wifi()[1] == "client":
             return True
         time.sleep(POLL)
     return False
 
 
-def publish(mode: str, ssid: str | None, ip: str | None, hs_ssid: str, hs_pw: str) -> None:
-    data = {"mode": mode, "ssid": ssid, "ip": ip, "hotspot_ssid": hs_ssid,
-            "hotspot_password": hs_pw, "ts": time.time()}
-    ipc._atomic_bytes(paths.run_dir() / "network.json", json.dumps(data).encode())
+def hotspot_clients() -> int:
+    try:
+        p = subprocess.run(["iw", "dev", IFACE, "station", "dump"], capture_output=True, text=True, timeout=5)
+        return p.stdout.count("Station ")
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+
+def web_recently_used(grace: float = ACTIVITY_GRACE) -> bool:
+    try:
+        return time.time() - (paths.run_dir() / "web_activity").stat().st_mtime < grace
+    except OSError:
+        return False
+
+
+# ------------------------------------------------------------------ join requests
+
+def take_join_request() -> dict | None:
+    f = paths.run_dir() / "wifi_join.json"
+    try:
+        req = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    finally:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    ssid = str(req.get("ssid", ""))
+    pw = str(req.get("password", ""))
+    if not (1 <= len(ssid.encode()) <= 32) or len(pw) > 63 or (pw and len(pw) < 8):
+        return {"ssid": ssid, "invalid": True}
+    return {"ssid": ssid, "password": pw, "hidden": bool(req.get("hidden"))}
+
+
+def do_join(req: dict) -> tuple[bool, str | None]:
+    """Join a network from a web request. Returns (ok, error message for the user)."""
+    if req.get("invalid"):
+        return False, "The network name or password is not valid (passwords have 8–63 characters)."
+    ssid, pw = req["ssid"], req["password"]
+    log.info("joining %r on request of the web UI", ssid)
+    stop_hotspot()
+    time.sleep(2)
+    # a fresh profile named after the SSID; replaces an older one with the same name
+    nmcli("connection", "delete", ssid)
+    args = ["connection", "add", "type", "wifi", "ifname", IFACE, "con-name", ssid,
+            "ssid", ssid, "autoconnect", "yes", "connection.autoconnect-priority", "10"]
+    if req["hidden"]:
+        args += ["802-11-wireless.hidden", "yes"]
+    if pw:
+        args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", pw]
+    rc, err = nmcli(*args)
+    if rc == 0:
+        rc, err = nmcli("connection", "up", ssid, timeout=JOIN_TIMEOUT)
+    if rc == 0 and active_wifi()[1] == "client":
+        return True, None
+    nmcli("connection", "delete", ssid)  # don't keep retrying a wrong password later
+    low = (err or "").lower()
+    if "secrets" in low or "password" in low or "802-1x" in low:
+        msg = f"Could not join “{ssid}”: the password seems to be wrong."
+    elif "not found" in low or "no network" in low:
+        msg = f"Could not find the network “{ssid}”. Is it in range? Check the spelling."
+    else:
+        msg = f"Could not join “{ssid}”. Please check the password and try again."
+    return False, msg
+
+
+# ------------------------------------------------------------------ state publishing
+
+def _write(name: str, data: dict) -> None:
+    ipc._atomic_bytes(paths.run_dir() / name, json.dumps(data).encode())
+
+
+class Publisher:
+    def __init__(self, hs_pw: str):
+        self.hs_pw = hs_pw
+        self.join: dict | None = None
+
+    def __call__(self, mode: str, ssid: str | None, ip: str | None, hs_ssid: str) -> None:
+        _write("network.json", {"mode": mode, "ssid": ssid, "ip": ip, "hotspot_ssid": hs_ssid,
+                                "hotspot_password": self.hs_pw, "ts": time.time(), "join": self.join})
 
 
 def read_network_state() -> dict:
@@ -156,40 +297,57 @@ def read_network_state() -> dict:
         return {}
 
 
+# ------------------------------------------------------------------ main loop
+
 def run() -> None:
-    hs_pw = hotspot_password()
+    pub = Publisher(hotspot_password())
     boot = time.monotonic()
     lost_since: float | None = None
-    hotspot_since: float | None = None
-    last_retry = 0.0
+    last_retry = time.monotonic()
 
     while True:
         hs_ssid = cfgmod.load_config().network.hotspot_ssid
-        con, mode = active_wifi()
         now = time.monotonic()
 
+        req = take_join_request()
+        if req:
+            pub.join = {"ssid": req["ssid"], "state": "connecting", "error": None, "ts": time.time()}
+            pub("connecting", None, None, hs_ssid)
+            ok, err = do_join(req)
+            pub.join = {"ssid": req["ssid"], "state": "ok" if ok else "failed", "error": err, "ts": time.time()}
+            if not ok:
+                save_scan(scan())
+                start_hotspot(hs_ssid, pub.hs_pw)
+            last_retry = time.monotonic()
+            lost_since = None
+            continue
+
+        con, mode = active_wifi()
         if mode == "client":
-            lost_since = hotspot_since = None
-            publish("client", con, ip_of(), hs_ssid, hs_pw)
+            lost_since = None
+            pub("client", ssid_of(con), ip_of(), hs_ssid)
 
         elif mode == "hotspot":
-            hotspot_since = hotspot_since or now
-            publish("hotspot", hs_ssid, "10.42.0.1", hs_ssid, hs_pw)
-            if (now - last_retry > RETRY_EVERY and saved_wifi() and hotspot_clients() == 0):
+            pub("hotspot", hs_ssid, HOTSPOT_IP, hs_ssid)
+            since = now - last_retry
+            busy = web_recently_used()
+            if saved_wifi() and ((since > RETRY_EVERY and not busy) or since > FORCE_RETRY):
                 last_retry = now
-                log.info("hotspot idle; retrying saved networks")
-                publish("connecting", None, None, hs_ssid, hs_pw)
+                log.info("retrying saved networks (stations on hotspot: %d)", hotspot_clients())
+                pub("connecting", None, None, hs_ssid)
                 stop_hotspot()
                 if not try_saved_networks():
-                    start_hotspot(hs_ssid, hs_pw)
+                    start_hotspot(hs_ssid, pub.hs_pw)
 
-        else:  # nothing active
+        else:  # nothing active on wlan0
             lost_since = lost_since or now
             grace = BOOT_GRACE if now - boot < BOOT_GRACE + 5 else LOST_GRACE
-            publish("connecting" if now - lost_since < grace else "none", None, None, hs_ssid, hs_pw)
-            if now - lost_since >= grace:
-                if start_hotspot(hs_ssid, hs_pw):
-                    hotspot_since = last_retry = time.monotonic()
+            waited = now - lost_since
+            pub("connecting" if waited < grace else "none", None, None, hs_ssid)
+            if waited >= grace:
+                save_scan(scan())
+                start_hotspot(hs_ssid, pub.hs_pw)
+                last_retry = time.monotonic()
                 lost_since = None
 
         time.sleep(POLL)
@@ -197,6 +355,7 @@ def run() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    os.umask(0o022)
     try:
         run()
     except KeyboardInterrupt:
