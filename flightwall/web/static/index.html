@@ -90,6 +90,22 @@
       <input type="range" min="3" max="120" step="1" data-k="display.rotation_seconds"></label>
   </div>
   <div class="card">
+    <h2 data-t="radar_title"></h2>
+    <p class="hint" data-t="radar_hint"></p>
+    <label class="field"><span data-t="radar_up"></span>
+      <select id="radarDir">
+        <option value="0" data-t="dir_0"></option><option value="45" data-t="dir_45"></option>
+        <option value="90" data-t="dir_90"></option><option value="135" data-t="dir_135"></option>
+        <option value="180" data-t="dir_180"></option><option value="225" data-t="dir_225"></option>
+        <option value="270" data-t="dir_270"></option><option value="315" data-t="dir_315"></option>
+        <option value="custom" data-t="dir_custom"></option>
+      </select></label>
+    <label class="field hidden" id="radarCustom"><span data-t="radar_custom"></span>
+      <input type="number" min="0" max="359" step="1" inputmode="numeric" data-k="display.radar_up_deg"></label>
+    <button type="button" class="btn hidden" id="radarCompass" data-t="radar_compass"></button>
+    <p id="radarCompassNote" class="hint hidden"></p>
+  </div>
+  <div class="card">
     <h2 data-t="disp_bright_title"></h2>
     <label class="field"><span><span data-t="disp_brightness"></span> <b class="val" data-show="display.brightness" data-unit="%"></b></span>
       <input type="range" min="1" max="70" step="1" data-k="display.brightness" id="brightness"></label>
@@ -149,6 +165,12 @@
     <label class="toggle"><input type="checkbox" data-k="widgets.idle_weather"><span><span data-t="w_idle_weather"></span><small data-t="w_idle_weather_d"></small></span></label>
     <label class="toggle"><input type="checkbox" data-k="widgets.stats"><span><span data-t="w_stats"></span><small data-t="w_stats_d"></small></span></label>
     <label class="toggle"><input type="checkbox" data-k="widgets.board"><span><span data-t="w_board"></span><small data-t="w_board_d"></small></span></label>
+    <label class="toggle"><input type="checkbox" data-k="widgets.airline_logos"><span><span data-t="w_logos"></span><small data-t="w_logos_d"></small></span></label>
+    <label class="toggle"><input type="checkbox" data-k="widgets.fare_finder"><span><span data-t="w_fares"></span><small data-t="w_fares_d"></small></span></label>
+    <label class="field sub"><span data-t="w_fare_currency"></span>
+      <select data-k="widgets.fare_currency">
+        <option value="CHF">CHF</option><option value="EUR">EUR</option><option value="USD">USD</option><option value="GBP">GBP</option>
+      </select></label>
   </div>
   <div class="card">
     <h2 data-t="watch_title"></h2>
@@ -261,6 +283,9 @@
       <label class="field"><span data-t="data_client_secret"></span><input type="password" data-k="data.opensky.client_secret" autocomplete="off"></label>
       <p class="hint" data-t="data_apl_hint"></p>
       <label class="field"><span data-t="data_apl_key"></span><input type="password" data-k="data.api_keys.airplaneslive" autocomplete="off"></label>
+      <p class="hint" data-t="data_tp_hint"></p>
+      <label class="field"><span data-t="data_tp_key"></span><input type="password" data-k="data.api_keys.travelpayouts" autocomplete="off"></label>
+      <p class="hint" data-t="data_secrets_hint"></p>
     </details>
   </div>
   <div class="card danger-zone">

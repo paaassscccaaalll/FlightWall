@@ -186,6 +186,8 @@ function fill(root = document) {
     else if (inp.type === 'color') inp.value = String(v || '#000000').toLowerCase();
     else inp.value = v ?? '';
   });
+  radarCustom = false;
+  syncRadar();
   renderModes();
   renderChips();
   updateShows();
@@ -376,6 +378,54 @@ async function geoSearch(ev) {
   } catch (e) {
     out.replaceChildren(el('div', { class: 'hint', text: e.message }));
   } finally { btn.disabled = false; }
+}
+
+// ------------------------------------------------------------------ display: radar orientation
+const RADAR_PRESETS = ['0', '45', '90', '135', '180', '225', '270', '315'];
+let radarCustom = false;
+function syncRadar() {
+  const inp = $('[data-k="display.radar_up_deg"]');
+  const v = String(parseInt(inp.value, 10) || 0);
+  const preset = RADAR_PRESETS.includes(v) && !radarCustom;
+  $('#radarDir').value = preset ? v : 'custom';
+  show($('#radarCustom'), !preset);
+}
+function setRadar(deg) {
+  const inp = $('[data-k="display.radar_up_deg"]');
+  inp.value = String(((Math.round(deg) % 360) + 360) % 360);
+  inp.dispatchEvent(new Event('input', { bubbles: true }));  // marks the page dirty
+  syncRadar();
+}
+/* "Use my phone's compass": only where the browser offers it (https or localhost; plain http
+   to the Pi usually has no sensor access). Hidden when missing; never throws at the user. */
+function compassAvailable() {
+  return window.isSecureContext && typeof window.DeviceOrientationEvent !== 'undefined';
+}
+async function useCompass() {
+  const note = $('#radarCompassNote');
+  try {
+    const DOE = window.DeviceOrientationEvent;
+    if (typeof DOE.requestPermission === 'function' && (await DOE.requestPermission()) !== 'granted') throw new Error('denied');
+    note.textContent = t('radar_compass_hold'); show(note);
+    const evName = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+    const heading = await new Promise((resolve, reject) => {
+      let timer = null;
+      const onEv = (e) => {
+        let h = null;
+        if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;        // iOS
+        else if (e.absolute && typeof e.alpha === 'number') h = (360 - e.alpha) % 360;  // Android
+        if (h !== null) { window.removeEventListener(evName, onEv); clearTimeout(timer); resolve(h); }
+      };
+      timer = setTimeout(() => { window.removeEventListener(evName, onEv); reject(new Error('no data')); }, 4000);
+      window.addEventListener(evName, onEv);
+    });
+    radarCustom = !RADAR_PRESETS.includes(String(Math.round(heading) % 360));
+    setRadar(heading);
+    note.textContent = t('radar_compass_set', { deg: Math.round(heading) % 360 });
+  } catch (e) {
+    note.textContent = t('radar_compass_unavailable'); show(note);
+    show($('#radarCompass'), false);
+  }
 }
 
 // ------------------------------------------------------------------ display: modes + theme
@@ -733,6 +783,12 @@ function wire() {
   $('#saveBtn').addEventListener('click', save);
   $('#discardBtn').addEventListener('click', () => { clearDirty(); fill(); toast(t('discarded')); });
   $('#geoForm').addEventListener('submit', geoSearch);
+  $('#radarDir').addEventListener('change', (e) => {
+    radarCustom = e.target.value === 'custom';
+    if (!radarCustom) setRadar(parseInt(e.target.value, 10)); else { syncRadar(); $('[data-k="display.radar_up_deg"]').focus(); }
+  });
+  show($('#radarCompass'), compassAvailable());
+  $('#radarCompass').addEventListener('click', useCompass);
   $('#themeReset').addEventListener('click', () => {
     Object.entries(THEME_DEFAULTS).forEach(([k, v]) => { $(`[data-k="display.theme.${k}"]`).value = v.toLowerCase(); });
     markDirty('display'); updateShows();

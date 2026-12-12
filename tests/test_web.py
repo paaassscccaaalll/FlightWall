@@ -646,3 +646,57 @@ def test_wifi_scan_single_flight(client, monkeypatch):
         t.join()
         assert c.get("/api/wifi/scan").json()["networks"][0]["ssid"] == "A"
         assert len(calls) == 1
+
+
+# ----------------------------------------------------------------- UI fields <-> config schema
+
+def test_every_ui_field_exists_in_config(client):
+    import re
+
+    html = (webapp.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    keys = set(re.findall(r'data-k="([a-z0-9_.]+)"', html))
+    assert {"display.radar_up_deg", "widgets.airline_logos", "widgets.fare_finder", "widgets.fare_currency",
+            "data.api_keys.travelpayouts"} <= keys
+    pub = client.get("/api/config").json()
+    for k in keys:
+        node = pub
+        parts = k.split(".")
+        for p in parts[:-1]:
+            node = node[p]
+        if parts[-2:-1] == ["api_keys"]:
+            continue  # free-form dict: entries exist only once set
+        assert parts[-1] in node, k
+
+
+def test_radar_and_fun_fields(client):
+    r = client.put("/api/config", json={"display": {"radar_up_deg": 225},
+                                        "widgets": {"airline_logos": False, "fare_finder": False,
+                                                    "fare_currency": "EUR"}}, headers=H)
+    assert r.status_code == 200, r.text
+    cfg = cfgmod.load_config()
+    assert cfg.display.radar_up_deg == 225 and not cfg.widgets.airline_logos
+    assert not cfg.widgets.fare_finder and cfg.widgets.fare_currency == "EUR"
+    for bad in ({"display": {"radar_up_deg": 360}}, {"display": {"radar_up_deg": -1}},
+                {"widgets": {"fare_currency": "JPY"}}):
+        assert client.put("/api/config", json=bad, headers=H).status_code == 422, bad
+
+
+def test_default_mode_order_and_labels(client):
+    assert client.get("/api/config").json()["display"]["modes"] == ["overhead", "radar", "board", "stats"]
+    modes = client.get("/api/meta").json()["modes"]
+    assert {"radar", "fares"} <= set(modes)
+    strings = (webapp.STATIC_DIR / "i18n.js").read_text(encoding="utf-8")
+    for m in modes:
+        assert f"mode_{m}:" in strings and f"mode_{m}_d:" in strings, m
+
+
+def test_travelpayouts_token_masked_roundtrip(client):
+    _set_secrets(keys={"travelpayouts": "tp-real-token"})
+    pub = client.get("/api/config").json()
+    assert pub["data"]["api_keys"]["travelpayouts"] == "********"
+    assert client.put("/api/config", json={"data": {"api_keys": {"travelpayouts": "********"}}}, headers=H).status_code == 200
+    assert cfgmod.load_config().data.api_keys["travelpayouts"] == "tp-real-token"
+    exp = client.get("/api/config/export").text
+    assert "tp-real-token" not in exp
+    client.put("/api/config", json={"data": {"api_keys": {"travelpayouts": ""}}}, headers=H)
+    assert "travelpayouts" not in cfgmod.load_config().data.api_keys
