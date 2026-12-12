@@ -1,0 +1,116 @@
+"""File-based IPC between renderer and web process (all files in paths.run_dir(), tmpfs on the Pi).
+
+    frame.png      renderer -> web   current panel frame (128x64), rewritten every
+                                      `preview_interval` seconds (1 s on the Pi, 0.1 s emulator)
+    status.json    renderer -> web   see write_status() for the schema
+    commands/*.json web -> renderer  one file per command: {"cmd": str, "args": {...}, "ts": float}
+                                      renderer executes and deletes it.
+
+Commands understood by the renderer:
+    show_ip        show the IP/QR boot screen now
+    test_pattern   show the panel bring-up pattern for args.seconds (default 30)
+    reload         re-read config (normally automatic)
+    restart        exit cleanly; systemd restarts the service
+
+Files work identically on Windows (dev) and Linux, need no extra daemons and
+survive either side restarting. All writes are atomic (temp + rename).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from . import paths
+
+FRAME_FILE = "frame.png"
+STATUS_FILE = "status.json"
+COMMANDS_DIR = "commands"
+
+
+def _atomic_bytes(path: Path, data: bytes) -> None:
+    # no fsync: run dir is tmpfs, durability is irrelevant, speed matters
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# ----------------------------------------------------------------- renderer side
+
+def write_frame_png(png: bytes) -> None:
+    _atomic_bytes(paths.run_dir() / FRAME_FILE, png)
+
+
+def write_status(status: dict[str, Any]) -> None:
+    """Status schema (all keys optional for readers):
+    {
+      "ts": float, "version": str, "started_at": float, "fps": float,
+      "mode": str,                       # current screen id, e.g. "overhead", "idle", "boot_info"
+      "backend": "hardware" | "emulator",
+      "online": bool,                    # last position poll succeeded
+      "aircraft_in_range": int,
+      "flights": [ {callsign, flight, airline, origin, destination, type, registration,
+                    alt_ft, speed_kt, distance_km, bearing_deg, track_deg, squawk, tags} ],
+      "providers": { name: {"last_success": float|None, "last_error": str|None,
+                            "last_error_at": float|None, "calls": int, "failures": int} },
+      "errors": [ {"ts": float, "msg": str} ],   # most recent last, max ~20
+      "stats_today": {...},
+      "night": bool, "brightness": int
+    }
+    """
+    status = {**status, "ts": time.time()}
+    _atomic_bytes(paths.run_dir() / STATUS_FILE, json.dumps(status, default=str).encode())
+
+
+def take_commands() -> list[dict[str, Any]]:
+    d = paths.run_dir() / COMMANDS_DIR
+    if not d.is_dir():
+        return []
+    out = []
+    for f in sorted(d.glob("*.json")):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    return out
+
+
+# ---------------------------------------------------------------------- web side
+
+def read_frame_png() -> bytes | None:
+    try:
+        return (paths.run_dir() / FRAME_FILE).read_bytes()
+    except OSError:
+        return None
+
+
+def read_status() -> dict[str, Any]:
+    try:
+        return json.loads((paths.run_dir() / STATUS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def send_command(cmd: str, **args: Any) -> None:
+    d = paths.run_dir() / COMMANDS_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    name = f"{time.time():.6f}-{uuid.uuid4().hex[:8]}.json"
+    _atomic_bytes(d / name, json.dumps({"cmd": cmd, "args": args, "ts": time.time()}).encode())
