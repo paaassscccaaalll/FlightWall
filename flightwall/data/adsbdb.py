@@ -4,8 +4,9 @@
   cache only and queue a background lookup if the key is unknown.
 * One worker thread talks to adsbdb, at most ~2 requests/s (adsbdb's own limit
   is 512/min per IP; we stay far below), only for aircraft actually in range.
-* Results, including "unknown" (404), are cached and persisted to
-  cache_dir/adsbdb_*.json at most every 10 minutes.
+* Results, including "unknown" (404/400), are cached and persisted to
+  cache_dir/adsbdb_*.json at most once an hour and at stop (SD wear).
+* A failing lookup goes to the back of the queue, so it never blocks others.
 
 Licence note: adsbdb's route data comes from the standing-data set of David
 Taylor and Jim Mason and must not be republished as a database; we only
@@ -15,6 +16,7 @@ display individual lookups, cache them locally and never ship them.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -26,7 +28,8 @@ import requests
 
 from ..models import AircraftInfo, Airline, Airport, Route
 from .cache import PersistentCache
-from .http import TIMEOUT, new_session
+from .http import fetch as http_fetch
+from .http import new_session
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +116,10 @@ def info_from_dict(d: dict | None) -> AircraftInfo | None:
 
 # -------------------------------------------------------------------- client
 
+_CALLSIGN_RE = re.compile(r"^[A-Z0-9]{4,8}$")   # adsbdb answers 400 for anything else
+_HEX_RE = re.compile(r"^[0-9a-f]{6}$")
+
+
 class TransientError(Exception):
     pass
 
@@ -120,27 +127,33 @@ class TransientError(Exception):
 class AdsbdbClient:
     """Cached, rate-limited, background adsbdb lookups."""
 
+    FLUSH_INTERVAL_S = 3600.0
+
     def __init__(self, cache_dir: Path | None = None, session: requests.Session | None = None,
-                 min_gap_s: float = 0.5, clock: Callable[[], float] = time.time):
+                 min_gap_s: float = 0.5, clock: Callable[[], float] = time.time,
+                 mono: Callable[[], float] = time.monotonic):
         self.session = session or new_session()
         self.min_gap_s = min_gap_s
         self.clock = clock
+        self.mono = mono
         self.routes = PersistentCache(cache_dir / "adsbdb_routes.json" if cache_dir else None,
-                                      max_entries=5000, clock=clock)
+                                      max_entries=5000, flush_interval=self.FLUSH_INTERVAL_S,
+                                      clock=clock, mono=mono)
         self.aircraft_cache = PersistentCache(cache_dir / "adsbdb_aircraft.json" if cache_dir else None,
-                                              max_entries=10000, clock=clock)
+                                              max_entries=10000, flush_interval=self.FLUSH_INTERVAL_S,
+                                              clock=clock, mono=mono)
         self._pending: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._cv = threading.Condition()
         self._thread: threading.Thread | None = None
         self._stop = False
-        self._backoff_until = 0.0
+        self._backoff_until = 0.0      # monotonic
         self._consecutive_errors = 0
-        self._last_request = 0.0
+        self._last_request = -1e18     # monotonic
         self.calls = 0
         self.failures = 0
-        self.last_success: float | None = None
+        self.last_success: float | None = None   # wall, for display
         self.last_error: str | None = None
-        self.last_error_at: float | None = None
+        self.last_error_at: float | None = None  # wall, for display
 
     # -- public, non-blocking ------------------------------------------------
     def route(self, callsign: str | None) -> Route | None:
@@ -160,15 +173,19 @@ class AdsbdbClient:
             return None
 
     def want(self, callsigns=(), hexes=()) -> None:
-        """Queue lookups for keys that are not cached yet (cheap; call every poll)."""
+        """Queue lookups for keys that are not cached yet (cheap; call every poll).
+
+        Keys adsbdb cannot answer are never queued: callsigns must be 4-8
+        letters/digits, hexes real 24-bit ICAO addresses ("~..." = TIS-B).
+        """
         new = []
         for cs in callsigns:
-            if cs and cs not in self.routes:
+            if cs and _CALLSIGN_RE.match(cs) and cs not in self.routes:
                 new.append(("route", cs))
         for hx in hexes:
-            # "~xxxxxx" = non-ICAO address (TIS-B), adsbdb cannot know it.
-            if hx and not hx.startswith("~") and hx.lower() not in self.aircraft_cache:
-                new.append(("aircraft", hx.lower()))
+            hx = (hx or "").lower()
+            if _HEX_RE.match(hx) and hx not in self.aircraft_cache:
+                new.append(("aircraft", hx))
         if not new:
             return
         with self._cv:
@@ -206,21 +223,23 @@ class AdsbdbClient:
     def _run(self) -> None:
         while True:
             with self._cv:
-                while not self._stop and (not self._pending or self.clock() < self._backoff_until):
-                    wait = 60.0 if not self._pending else max(0.1, self._backoff_until - self.clock())
-                    self._cv.wait(timeout=min(wait, 60.0))
-                    self._maybe_flush()
                 if self._stop:
                     return
-            # polite spacing between requests
-            gap = self.min_gap_s - (self.clock() - self._last_request)
+                idle = not self._pending or self.mono() < self._backoff_until
+                if idle:
+                    wait = 60.0 if not self._pending else max(0.1, self._backoff_until - self.mono())
+                    self._cv.wait(timeout=min(wait, 60.0))
+            # Disk writes happen outside the condition lock (fsync can be slow).
+            self._maybe_flush()
+            if idle:
+                continue
+            gap = self.min_gap_s - (self.mono() - self._last_request)
             if gap > 0:
-                time.sleep(gap)
+                time.sleep(gap)   # polite spacing between requests
             try:
                 self.process_one()
             except Exception:  # never let the worker die
                 log.exception("adsbdb worker error")
-            self._maybe_flush()
 
     def _maybe_flush(self) -> None:
         try:
@@ -235,7 +254,7 @@ class AdsbdbClient:
             if not self._pending:
                 return False
             kind, key = next(iter(self._pending))
-        self._last_request = self.clock()
+        self._last_request = self.mono()
         self.calls += 1
         try:
             if kind == "route":
@@ -247,12 +266,16 @@ class AdsbdbClient:
                 a = parse_aircraft(body) if status == 200 else None
                 self.aircraft_cache.set(key, asdict(a) if a else None, AIRCRAFT_TTL if a else AIRCRAFT_NEG_TTL)
         except TransientError as e:
-            # keep the item queued, back off for everyone
+            # Move the item to the back of the queue so one bad key never blocks
+            # the others, and back off for everyone (server may be struggling).
+            with self._cv:
+                if (kind, key) in self._pending:
+                    self._pending.move_to_end((kind, key))
             self.failures += 1
             self._consecutive_errors += 1
             self.last_error, self.last_error_at = f"adsbdb: {e}", self.clock()
             delay = min(600.0, 30.0 * 2 ** (self._consecutive_errors - 1))
-            self._backoff_until = self.clock() + delay
+            self._backoff_until = self.mono() + delay
             log.warning("adsbdb lookup %s %s failed: %s (backing off %.0f s)", kind, key, e, delay)
             return True
         with self._cv:
@@ -262,13 +285,19 @@ class AdsbdbClient:
         return True
 
     def _get(self, url: str) -> tuple[int, Any]:
-        """(status, json) for 200/404; TransientError for anything worth retrying."""
+        """(status, json) for 200 and permanent 4xx; TransientError for anything worth retrying.
+
+        4xx other than 429 (e.g. 404 unknown, 400 "invalid callsign") mean the
+        answer will not change soon: cached as negative by the caller.
+        """
         try:
-            r = self.session.get(url, timeout=TIMEOUT)
+            r = http_fetch(self.session, "GET", url)
         except requests.RequestException as e:
             raise TransientError(type(e).__name__) from e
-        if r.status_code == 404:
-            return 404, None
+        if r.status_code == 429 or r.status_code >= 500:
+            raise TransientError(f"HTTP {r.status_code}")
+        if 400 <= r.status_code < 500:
+            return r.status_code, None
         if r.status_code != 200:
             raise TransientError(f"HTTP {r.status_code}")
         try:

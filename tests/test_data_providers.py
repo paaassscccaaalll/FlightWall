@@ -135,7 +135,9 @@ def test_opensky_oauth_flow_and_refresh_on_401():
             return FakeResponse(401)
         return FakeResponse(200, {"time": 1, "states": []})
 
-    assert P.OpenSkyProvider(FakeSession(h)).available()  # no creds -> disabled
+    anon = P.OpenSkyProvider(FakeSession(h))       # no creds -> anonymous last resort
+    assert anon.available() is None and anon.last_resort and anon.daily_budget == 400
+    assert P.OpenSkyProvider(FakeSession(h), allow_anonymous=False).available()
     p = P.OpenSkyProvider(FakeSession(h), "id", "secret")
     assert p.fetch(47.45, 8.56, 20) == []
     assert state == {"tokens": 2, "states": 2}
@@ -173,7 +175,7 @@ def test_failover_backoff_and_recovery():
     clock = Clock()
     a = FakeProvider("a", [P.ProviderError("a down"), P.ProviderError("a down"), AC])
     b = FakeProvider("b", [AC])
-    chain = P.ProviderChain([a, b], clock=clock)
+    chain = P.ProviderChain([a, b], clock=clock, mono=clock)
     assert chain.fetch(1, 2, 3) == ("b", AC)          # a fails -> b
     clock.advance(5)
     assert chain.fetch(1, 2, 3) == ("b", AC)          # a backing off (15 s), not called
@@ -191,7 +193,7 @@ def test_failover_backoff_and_recovery():
 def test_all_failed_and_nothing_due():
     clock = Clock()
     a = FakeProvider("a", [P.ProviderError("x")])
-    chain = P.ProviderChain([a], clock=clock)
+    chain = P.ProviderChain([a], clock=clock, mono=clock)
     with pytest.raises(P.AllProvidersFailed):
         chain.fetch(1, 2, 3)
     with pytest.raises(P.NothingDue):
@@ -199,7 +201,7 @@ def test_all_failed_and_nothing_due():
 
 
 def test_unexpected_exception_is_contained():
-    chain = P.ProviderChain([FakeProvider("a", [KeyError("bug")]), FakeProvider("b", [AC])], clock=Clock())
+    chain = P.ProviderChain([FakeProvider("a", [KeyError("bug")]), FakeProvider("b", [AC])], clock=Clock(), mono=Clock())
     assert chain.fetch(1, 2, 3)[0] == "b"
     assert "KeyError" in chain.status()["a"]["last_error"]
 
@@ -207,7 +209,7 @@ def test_unexpected_exception_is_contained():
 def test_retry_after_honoured():
     clock = Clock()
     a = FakeProvider("a", [P.RateLimited("429", retry_after=3600), AC])
-    chain = P.ProviderChain([a], clock=clock)
+    chain = P.ProviderChain([a], clock=clock, mono=clock)
     with pytest.raises(P.AllProvidersFailed):
         chain.fetch(1, 2, 3)
     clock.advance(3000)
@@ -221,7 +223,7 @@ def test_budget_pacing_spreads_quota():
     clock = Clock()
     limited = FakeProvider("lol", [AC], budget=500)
     free = FakeProvider("fi", [AC])
-    chain = P.ProviderChain([limited, free], clock=clock)
+    chain = P.ProviderChain([limited, free], clock=clock, mono=clock)
     used = []
     for _ in range(100):          # 100 polls at 12 s = 20 min
         used.append(chain.fetch(1, 2, 3)[0])
@@ -235,7 +237,7 @@ def test_budget_daily_cap():
     clock = Clock()
     p = FakeProvider("lol", [AC], budget=20)
     p.min_interval_s = 0
-    chain = P.ProviderChain([p], clock=clock)
+    chain = P.ProviderChain([p], clock=clock, mono=clock)
     chain._pace_interval = lambda prov: 0  # disable pacing, test the hard cap only
     n = 0
     for _ in range(50):
@@ -252,7 +254,7 @@ def test_budget_daily_cap():
 
 def test_disabled_provider_skipped():
     s = FakeSession(_readsb_ok)
-    chain = P.ProviderChain([P.AirplanesLiveProvider(s), P.AdsbFiProvider(s)], clock=Clock())
+    chain = P.ProviderChain([P.AirplanesLiveProvider(s), P.AdsbFiProvider(s)], clock=Clock(), mono=Clock())
     assert chain.fetch(1, 2, 3)[0] == "adsbfi"
     st = chain.status()["airplaneslive"]
     assert st["enabled"] is False and st["calls"] == 0 and "key" in st["last_error"]

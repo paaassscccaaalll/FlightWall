@@ -3,7 +3,7 @@
 Contract (docs/ARCHITECTURE.md):
     t = Tracker(config); t.start()
     t.flights()          -> list[Flight] in range, filtered, enriched, sorted by distance
-    t.online             -> bool (last poll succeeded)
+    t.online             -> bool (positions fetched successfully within online_window_s())
     t.provider_status()  -> {name: {last_success, last_error, last_error_at, calls, failures, ...}}
     t.errors()           -> recent errors [{ts, msg}] (newest last, max 20)
     t.stats()            -> today's stats dict (see stats.DailyStats.snapshot)
@@ -12,8 +12,8 @@ Contract (docs/ARCHITECTURE.md):
 Design notes
 * The poll thread never dies: every cycle is wrapped in try/except.
 * Providers are queried with a slightly larger radius than configured, and
-  flights() dead-reckons positions from speed and track between polls (max
-  90 s). That keeps the display alive even when a quota-limited provider can
+  flights() dead-reckons positions from speed and track between polls (up to
+  the data horizon, see horizon_s()). That keeps the display alive even when a quota-limited provider can
   only be polled every few minutes, and aircraft entering the radius appear
   without waiting for the next poll.
 * Returned Flight objects are shared snapshots: callers must not mutate them.
@@ -51,9 +51,15 @@ MI8 NH90 PUMA R22 R44 R66 S61 S64 S76 S92 SUCO TIGR UH1 UH1Y V22 B47G MD52 MD60 
 """.split())
 
 QUERY_MARGIN_KM = 10.0          # fetch a bit beyond the radius (approaching aircraft)
-MAX_POSITION_AGE_S = 60.0       # older positions are dropped
-MAX_EXTRAPOLATE_S = 90.0
-KEEP_OFFLINE_S = 300.0          # keep showing last known flights this long when offline
+MAX_POSITION_AGE_S = 60.0       # positions already older than this at fetch time are dropped
+# Data horizon: an aircraft is shown while  seen_s + time since its poll  is
+# below max(KEEP_OFFLINE_S, slowest provider pacing + STALE_MARGIN_S); positions
+# are dead-reckoned up to that same age. Thus a quota-paced provider (adsb.lol
+# every ~192 s, anonymous OpenSky every 240 s) keeps the display populated
+# between its polls, and after the horizon stale aircraft disappear.
+KEEP_OFFLINE_S = 300.0
+STALE_MARGIN_S = 60.0
+MAX_EXTRAPOLATE_S = KEEP_OFFLINE_S
 FIRST_SEEN_FORGET_S = 600.0
 FLIGHTS_CACHE_S = 1.0           # flights() recomputes at most once per second
 
@@ -133,9 +139,9 @@ def resolve_route(ac: Aircraft, raw: Route | None, check_plausible: bool = True)
     return route
 
 
-def extrapolate(ac: Aircraft, age_s: float) -> Aircraft:
-    """Dead-reckon an airborne aircraft forward by age_s (capped)."""
-    age = min(MAX_EXTRAPOLATE_S, max(0.0, age_s))
+def extrapolate(ac: Aircraft, age_s: float, cap_s: float = MAX_EXTRAPOLATE_S) -> Aircraft:
+    """Dead-reckon an airborne aircraft forward by age_s (capped at cap_s)."""
+    age = min(cap_s, max(0.0, age_s))
     if ac.on_ground or age <= 0 or not ac.ground_speed_kt or ac.track_deg is None:
         return ac
     lat, lon = geo.destination(ac.lat, ac.lon, ac.track_deg, ac.ground_speed_kt * geo.KM_PER_NM * age / 3600.0)
@@ -155,19 +161,24 @@ def passes_filter(ac: Aircraft, distance_km: float, loc) -> bool:
 # ------------------------------------------------------------------ base class
 
 class _FlightBuilder:
-    """Shared by Tracker and FixtureTracker: raw snapshot -> filtered Flight list."""
+    """Shared by Tracker and FixtureTracker: raw snapshot -> filtered Flight list.
+
+    Intervals use the monotonic clock `mono`; wall time (`clock`) is only used
+    for Flight.first_seen and error timestamps (display values).
+    """
 
     check_route_plausibility = True
 
-    def __init__(self, config: Config, clock: Callable[[], float]):
+    def __init__(self, config: Config, clock: Callable[[], float], mono: Callable[[], float]):
         self.config = config
         self.clock = clock
+        self.mono = mono
         self._lock = threading.RLock()
         self._raw: list[Aircraft] = []
-        self._raw_at = 0.0
-        self._first_seen: dict[str, float] = {}
+        self._raw_at = -1e18                                   # monotonic
+        self._first_seen: dict[str, tuple[float, float]] = {}  # hex -> (wall, monotonic)
         self._flights: list[Flight] = []
-        self._flights_at = -1e18
+        self._flights_at = -1e18                               # monotonic
         self._errors: deque[dict] = deque(maxlen=20)
 
     # hooks
@@ -177,30 +188,39 @@ class _FlightBuilder:
     def _info_for(self, hex_: str) -> AircraftInfo | None:
         return None
 
-    def _build(self, now: float) -> list[Flight]:
+    def horizon_s(self) -> float:
+        """Max age of a position that is still shown (and dead-reckoned)."""
+        return KEEP_OFFLINE_S
+
+    def _build(self, now_m: float) -> list[Flight]:
         cfg = self.config
         loc = cfg.location
+        horizon = self.horizon_s()
+        now_w = self.clock()
         out: list[Flight] = []
         for raw in self._raw:
-            ac = extrapolate(raw, now - self._raw_at + raw.seen_s)
+            age = now_m - self._raw_at + raw.seen_s
+            if age > horizon:
+                continue
+            ac = extrapolate(raw, age, horizon)
             dist = geo.haversine_km(loc.lat, loc.lon, ac.lat, ac.lon)
             if not passes_filter(raw, dist, loc):
                 continue
             info = self._info_for(ac.hex)
             route = resolve_route(ac, self._route_for(ac.callsign), self.check_route_plausibility)
-            first = self._first_seen.setdefault(ac.hex, now)
+            first = self._first_seen.setdefault(ac.hex, (now_w, now_m))
             out.append(Flight(aircraft=ac, distance_km=dist,
                               bearing_deg=geo.bearing_deg(loc.lat, loc.lon, ac.lat, ac.lon),
-                              route=route, info=info, first_seen=first,
+                              route=route, info=info, first_seen=first[0],
                               tags=compute_tags(ac, route, info, cfg.widgets)))
         out.sort(key=lambda f: f.distance_km)
         return out
 
     def flights(self) -> list[Flight]:
-        now = self.clock()
+        now = self.mono()
         with self._lock:
             if now - self._flights_at >= FLIGHTS_CACHE_S:
-                if now - self._raw_at > KEEP_OFFLINE_S:
+                if self._raw and now - self._raw_at > self.horizon_s():
                     self._raw = []
                 self._flights = self._build(now)
                 self._flights_at = now
@@ -208,7 +228,7 @@ class _FlightBuilder:
                 if len(self._first_seen) > 200:
                     present = {f.aircraft.hex for f in self._flights}
                     self._first_seen = {h: t for h, t in self._first_seen.items()
-                                        if h in present or now - t < FIRST_SEEN_FORGET_S}
+                                        if h in present or now - t[1] < FIRST_SEEN_FORGET_S}
             return list(self._flights)
 
     def _invalidate(self) -> None:
@@ -226,25 +246,31 @@ class _FlightBuilder:
 # ---------------------------------------------------------------------- tracker
 
 class Tracker(_FlightBuilder):
+    QUOTA_FILE = "provider_quota.json"
+
     def __init__(self, config: Config, cache_dir: Path | None = None,
                  session: requests.Session | None = None,
                  providers: list[PositionProvider] | None = None,
                  adsbdb: AdsbdbClient | None = None,
-                 clock: Callable[[], float] = time.time):
-        super().__init__(config, clock)
+                 clock: Callable[[], float] = time.time,
+                 mono: Callable[[], float] = time.monotonic):
+        super().__init__(config, clock, mono)
         self._cache_dir = cache_dir if cache_dir is not None else paths.cache_dir()
         self._session = session
         self._fixed_providers = providers
-        self.chain = ProviderChain(providers if providers is not None else build_providers(config, session),
-                                   clock=clock)
-        self.adsbdb = adsbdb or AdsbdbClient(self._cache_dir, session=session, clock=clock)
-        self.daily = DailyStats(self._cache_dir / "stats_today.json" if self._cache_dir else None, clock=clock)
-        self._online = False
-        self._last_success = 0.0
+        self.chain = self._new_chain(providers if providers is not None else build_providers(config, session))
+        self.adsbdb = adsbdb or AdsbdbClient(self._cache_dir, session=session, clock=clock, mono=mono)
+        self.daily = DailyStats(self._cache_dir / "stats_today.json" if self._cache_dir else None,
+                                clock=clock, mono=mono)
+        self._last_success_m: float | None = None   # monotonic time of last position fetch
         self._last_source: str | None = None
         self._stop_evt = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def _new_chain(self, providers: list[PositionProvider]) -> ProviderChain:
+        return ProviderChain(providers, clock=self.clock, mono=self.mono,
+                             state_path=self._cache_dir / self.QUOTA_FILE if self._cache_dir else None)
 
     # lifecycle --------------------------------------------------------------
     def start(self) -> None:
@@ -260,7 +286,7 @@ class Tracker(_FlightBuilder):
         self._wake.set()
         if self._thread:
             self._thread.join(timeout=20)
-        for fn in (self.adsbdb.stop, self.daily.save):
+        for fn in (self.adsbdb.stop, self.daily.save, self.chain.save_state):
             try:
                 fn()
             except Exception:
@@ -274,7 +300,8 @@ class Tracker(_FlightBuilder):
                     old.data.position_providers != config.data.position_providers
                     or old.data.opensky != config.data.opensky
                     or getattr(old.data, "api_keys", None) != getattr(config.data, "api_keys", None)):
-                chain = ProviderChain(build_providers(config, self._session), clock=self.clock)
+                self.chain.save_state()
+                chain = self._new_chain(build_providers(config, self._session))
                 chain.adopt_state(self.chain)
                 self.chain = chain
             self._invalidate()
@@ -284,9 +311,18 @@ class Tracker(_FlightBuilder):
             self._wake.set()  # fetch the new area right away
 
     # status -------------------------------------------------------------------
+    def horizon_s(self) -> float:
+        return max(KEEP_OFFLINE_S, self.chain.slowest_interval() + STALE_MARGIN_S)
+
+    def online_window_s(self) -> float:
+        """A position fetch must have succeeded within this many seconds to count as online."""
+        return max(3 * max(10, self.config.data.poll_seconds), self.chain.slowest_interval() + STALE_MARGIN_S)
+
     @property
     def online(self) -> bool:
-        return self._online
+        """True if any provider delivered positions recently (one failed poll does not flip it)."""
+        t = self._last_success_m
+        return t is not None and self.mono() - t <= self.online_window_s()
 
     def provider_status(self) -> dict:
         st = self.chain.status()
@@ -306,15 +342,13 @@ class Tracker(_FlightBuilder):
         except NothingDue:
             return False
         except AllProvidersFailed as e:
-            self._online = False
             self._error(str(e))
             return False
-        now = self.clock()
+        now = self.mono()
         with self._lock:
             self._raw = aircraft
             self._raw_at = now
-            self._online = True
-            self._last_success = now
+            self._last_success_m = now
             self._last_source = source
             self._invalidate()
         flights = self.flights()
@@ -331,10 +365,11 @@ class Tracker(_FlightBuilder):
             except Exception as e:  # never crash the thread
                 log.exception("tracker poll failed")
                 self._error(f"internal error: {type(e).__name__}: {e}")
-            try:
-                self.daily.maybe_save()
-            except Exception:
-                log.exception("stats save failed")
+            for fn in (self.daily.maybe_save, self.chain.maybe_save_state):
+                try:
+                    fn()
+                except Exception:
+                    log.exception("periodic save failed")
             self._wake.wait(timeout=max(10, self.config.data.poll_seconds))
             self._wake.clear()
         log.info("tracker stopped")

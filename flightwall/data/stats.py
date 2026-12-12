@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -22,8 +23,16 @@ log = logging.getLogger(__name__)
 SAVE_INTERVAL_S = 600.0
 
 
+MAX_FUTURE_DAYS = 400   # a stats file further "ahead" than this is considered bogus
+
+
 def _local_day(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def _days_between(a: str, b: str) -> int:
+    """Days from local date a to local date b (positive if b is later)."""
+    return date.fromisoformat(b).toordinal() - date.fromisoformat(a).toordinal()
 
 
 def _airline_of(f: Flight) -> tuple[str | None, str | None]:
@@ -42,13 +51,51 @@ def _rec(f: Flight, **extra) -> dict:
             "type": f.type_code, **extra}
 
 
+_RECORD_NUM = {"highest": "alt_ft", "fastest": "speed_kt", "furthest": "distance_km", "longest_route": "route_km"}
+
+
+def _valid_file(d) -> bool:
+    """Shape check of a stats file; anything odd -> start fresh."""
+    try:
+        if not isinstance(d, dict) or not isinstance(d.get("day"), str):
+            return False
+        time.strptime(d["day"], "%Y-%m-%d")
+        if not all(isinstance(h, str) for h in d.get("seen", [])):
+            return False
+        if not all(isinstance(h, str) for h in d.get("airline_hexes", [])):
+            return False
+        al = d.get("airlines", {})
+        if not isinstance(al, dict) or not all(
+                isinstance(v, list) and len(v) == 2 and isinstance(v[0], int)
+                and (v[1] is None or isinstance(v[1], str)) for v in al.values()):
+            return False
+        for k, num in _RECORD_NUM.items():
+            r = d.get(k)
+            if r is not None and not (isinstance(r, dict) and isinstance(r.get(num), (int, float))):
+                return False
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 class DailyStats:
-    def __init__(self, path: Path | None = None, clock: Callable[[], float] = time.time):
+    """Thread-safe; the day rolls over on update() and on snapshot().
+
+    Wall clock on a Pi without RTC: before NTP sync the clock may be in the
+    past. A stats file dated *later* than the current clock day is therefore
+    kept untouched (never overwritten) and loaded once the clock reaches that
+    day, instead of being thrown away.
+    """
+
+    def __init__(self, path: Path | None = None, clock: Callable[[], float] = time.time,
+                 mono: Callable[[], float] = time.monotonic):
         self.path = path
         self.clock = clock
+        self.mono = mono
         self._lock = threading.Lock()
-        self._last_save = clock()
+        self._last_save = mono()
         self._dirty = False
+        self._future_day: str | None = None   # day of a stats file ahead of our clock
         self._reset(_local_day(clock()))
         self._load()
 
@@ -64,48 +111,77 @@ class DailyStats:
 
     # persistence -----------------------------------------------------------
     def _load(self) -> None:
+        """Load the file if it is for self.day (call with the lock held or in __init__)."""
         if not self.path or not self.path.exists():
             return
         try:
             d = json.loads(self.path.read_text(encoding="utf-8"))
-            if d.get("day") != self.day:
-                return
-            self.seen = set(d.get("seen", []))
-            self.airline_hexes = set(d.get("airline_hexes", []))
-            self.airlines = {k: list(v) for k, v in d.get("airlines", {}).items()}
-            for k in ("highest", "fastest", "furthest", "longest_route"):
-                setattr(self, k, d.get(k))
-            log.info("restored today's stats (%d flights)", len(self.seen))
         except Exception as e:
             log.warning("ignoring unreadable stats file %s: %s", self.path, e)
+            return
+        if not _valid_file(d):
+            log.warning("stats file %s has an unexpected shape; starting fresh", self.path)
+            return
+        if 0 < _days_between(self.day, d["day"]) <= MAX_FUTURE_DAYS:
+            # clock probably not synced yet: keep the file, load it when we get there
+            self._future_day = d["day"]
+            log.info("stats file is for %s but clock says %s; deferring", d["day"], self.day)
+            return
+        self._future_day = None
+        if d["day"] != self.day:
+            return
+        self.seen |= set(d.get("seen", []))
+        self.airline_hexes |= set(d.get("airline_hexes", []))
+        for k, v in d.get("airlines", {}).items():
+            e = self.airlines.setdefault(k, [0, v[1]])
+            e[0] = max(e[0], v[0])
+        for k, num in _RECORD_NUM.items():
+            r = d.get(k)
+            cur = getattr(self, k)
+            if r is not None and (cur is None or r[num] > cur[num]):
+                setattr(self, k, r)
+        log.info("restored today's stats (%d flights)", len(self.seen))
 
     def save(self) -> None:
         if not self.path or not self._dirty:
             return
         with self._lock:
+            if self._future_day and self._future_day > self.day:
+                return  # never overwrite a newer day's file with pre-sync data
             d = {"day": self.day, "seen": sorted(self.seen), "airline_hexes": sorted(self.airline_hexes),
                  "airlines": self.airlines, "highest": self.highest, "fastest": self.fastest,
                  "furthest": self.furthest, "longest_route": self.longest_route}
             self._dirty = False
-            self._last_save = self.clock()
+            self._last_save = self.mono()
         try:
             atomic_write_text(self.path, json.dumps(d, separators=(",", ":"), ensure_ascii=False))
         except OSError as e:
             log.warning("could not save stats: %s", e)
 
     def maybe_save(self) -> None:
-        if self._dirty and self.clock() - self._last_save >= SAVE_INTERVAL_S:
+        if self._dirty and self.mono() - self._last_save >= SAVE_INTERVAL_S:
             self.save()
+
+    def _rollover(self, now: float) -> None:
+        """Start a new day if the local date changed (lock held)."""
+        day = _local_day(now)
+        if day == self.day:
+            return
+        if 0 < _days_between(day, self.day) <= 1:
+            # Small backward clock step across midnight (e.g. DST/NTP correction):
+            # keep counting into the current day rather than wiping it.
+            return
+        log.info("new day %s: resetting stats (%d flights on %s)", day, len(self.seen), self.day)
+        self._reset(day)
+        self._dirty = True
+        if self._future_day and day >= self._future_day:
+            self._load()
 
     # update ----------------------------------------------------------------
     def update(self, flights: Iterable[Flight]) -> None:
         now = self.clock()
         with self._lock:
-            day = _local_day(now)
-            if day != self.day:
-                log.info("new day %s: resetting stats (%d flights on %s)", day, len(self.seen), self.day)
-                self._reset(day)
-                self._dirty = True
+            self._rollover(now)
             for f in flights:
                 ac = f.aircraft
                 if ac.on_ground:
@@ -142,6 +218,7 @@ class DailyStats:
 
     def snapshot(self) -> dict:
         with self._lock:
+            self._rollover(self.clock())
             top = None
             if self.airlines:
                 icao, (count, name) = max(self.airlines.items(), key=lambda kv: (kv[1][0], kv[0]))

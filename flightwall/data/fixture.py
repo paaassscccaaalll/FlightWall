@@ -38,17 +38,18 @@ class FixtureTracker(_FlightBuilder):
     check_route_plausibility = False  # positions are shifted, routes would look implausible
 
     def __init__(self, config: Config, fixtures_dir: Path | None = None, step_s: float = 12.0,
-                 demo_extras: bool = True, clock: Callable[[], float] = time.time):
-        super().__init__(config, clock)
+                 demo_extras: bool = True, clock: Callable[[], float] = time.time,
+                 mono: Callable[[], float] = time.monotonic):
+        super().__init__(config, clock, mono)
         self.dir = Path(fixtures_dir) if fixtures_dir else FIXTURES_DIR
         self.step_s = step_s
         self._snapshots: list[list[Aircraft]] = []
         self._routes: dict[str, Route] = {}
         self._infos: dict[str, AircraftInfo] = {}
         self._index = -1
-        self._t0 = clock()
+        self._t0 = mono()
         self._calls = 0
-        self.daily = DailyStats(None, clock=clock)
+        self.daily = DailyStats(None, clock=clock, mono=mono)
         self._load(demo_extras)
 
     # loading ------------------------------------------------------------------
@@ -110,7 +111,7 @@ class FixtureTracker(_FlightBuilder):
 
     def flights(self):
         with self._lock:
-            self._advance(self.clock())
+            self._advance(self.mono())
             return super().flights()
 
     def _route_for(self, callsign):
@@ -121,7 +122,7 @@ class FixtureTracker(_FlightBuilder):
 
     # Tracker interface ------------------------------------------------------------
     def start(self) -> None:
-        self._t0 = self.clock()
+        self._t0 = self.mono()
 
     def stop(self) -> None:
         pass
@@ -137,7 +138,7 @@ class FixtureTracker(_FlightBuilder):
         return True
 
     def provider_status(self) -> dict:
-        return {"fixture": {"last_success": self._raw_at or None, "last_error": None, "last_error_at": None,
+        return {"fixture": {"last_success": self.clock() if self._calls else None, "last_error": None, "last_error_at": None,
                             "calls": self._calls, "failures": 0, "enabled": True}}
 
     def stats(self) -> dict:

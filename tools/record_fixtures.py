@@ -22,9 +22,10 @@ from pathlib import Path
 
 import requests
 
+from flightwall.data.http import USER_AGENT
+
 REPO = Path(__file__).resolve().parent.parent
 FIX = REPO / "tests" / "fixtures"
-UA = "FlightWall/0.1 (+https://github.com/flightwall)"
 log = logging.getLogger("record_fixtures")
 
 AREAS = {"zrh": (47.45, 8.56)}
@@ -53,7 +54,7 @@ def main() -> int:
     args = ap.parse_args()
 
     s = requests.Session()
-    s.headers["User-Agent"] = UA
+    s.headers["User-Agent"] = USER_AGENT
     callsigns: set[str] = set()
     hexes: set[str] = set()
 

@@ -1,7 +1,7 @@
 # Data sources: verification, limits and terms
 
 Verified live on **2026-12-12** (requests sent with the generic User-Agent
-`FlightWall/0.1 (+https://github.com/flightwall)`). Re-check before relying on
+`FlightWall/0.1 (+https://github.com/paaassscccaaalll/FlightWall)`, defined once in `flightwall/data/http.py`). Re-check before relying on
 any number here: these services change their terms often.
 
 | Purpose | Source | Key? | Limits | Terms / licence | Used as |
@@ -9,11 +9,14 @@ any number here: these services change their terms often.
 | Positions | **adsb.fi** open data | no | 1 request/s (public endpoints) | personal, non-commercial; **must cite adsb.fi with a link** | primary (`adsbfi`) |
 | Positions | **adsb.lol** | optional | **500 requests/day per IP** without key | ODbL 1.0 | 2nd (`adsblol`), paced |
 | Positions | airplanes.live | **paid key required** | from $25/month | non-commercial on the cheap plans | only if a key is configured |
-| Positions | OpenSky Network | OAuth2 client (free account) | anon. 400, user 4,000 credits/day | non-commercial / research | optional last fallback |
+| Positions | OpenSky Network | optional OAuth2 client (free account) | anon. 400, user 4,000 credits/day | non-commercial / research | with credentials: regular; without: anonymous last resort |
 | Route, aircraft | adsbdb.com | no | 512 req/min per IP (server code) | route data © D. Taylor & J. Mason, no redistribution | enrichment, cached |
 | Weather | Open-Meteo | no | <10,000/day, 5,000/h, 600/min | non-commercial, **CC BY 4.0 attribution** | idle + destination weather |
 | Airports | OurAirports CSV | n/a | offline | public domain | bundled `assets/airports.csv` |
 | Airlines | OpenFlights airlines.dat | n/a | offline | ODbL 1.0 (contents DbCL) | bundled `assets/airlines.csv` |
+
+All HTTP requests share one session setup (`flightwall/data/http.py`) with an overall
+20 s deadline per request (slow-trickle responses are aborted) and a 4 MB body cap.
 
 **Attribution:** the web UI (About or Health page) should show:
 "Aircraft data: adsb.fi (https://adsb.fi), adsb.lol (ODbL); routes: adsbdb.com;
@@ -52,7 +55,13 @@ so they share one parser (`flightwall/data/providers.py: parse_readsb`). Distanc
 - Consequence: polling every 12 s (7,200/day) is impossible without a feeder key. The provider chain
   **paces** adsb.lol to about 1 request per 192 s (500/day minus a 10 % reserve) and fills the gaps
   with adsb.fi. If adsb.lol is the only provider that works, the tracker dead-reckons positions between
-  polls (up to 90 s), so the display keeps moving.
+  polls (up to the data horizon of max(300 s, slowest pacing + 60 s)), so the display keeps moving.
+- Quota safety across restarts: the call timestamps of every budgeted provider (adsb.lol, OpenSky)
+  are kept in `cache_dir()/provider_quota.json`. The file is written atomically, at most every
+  10 minutes and at stop. After any (re)start a budgeted provider is not called before one full
+  pacing interval has passed, so even a crash-looping renderer cannot exceed 500/day. Pacing and
+  backoff use the monotonic clock; only the persisted quota timestamps use wall time. Entries more
+  than a day "in the future" (the clock stepped back) are dropped.
 
 ### airplanes.live: why the 403
 - `GET https://api.airplanes.live/v2/point/47.45/8.56/15` returns **403 with `{"message":"Missing or
@@ -76,22 +85,36 @@ so they share one parser (`flightwall/data/providers.py: parse_readsb`). Distanc
 - Credits: a bounding box of 25 square degrees or less costs 1 credit. Anonymous users get 400 per day,
   standard users 4,000, active feeders 8,000. Remaining credit shows in `X-Rate-Limit-Remaining`, and a
   429 carries `X-Rate-Limit-Retry-After-Seconds`.
-- Anonymous access still works (tested; `X-Rate-Limit-Remaining: 399`), but by design FlightWall uses
-  OpenSky **only when client id and secret are configured**. Creating the client requires a free
-  OpenSky account, which I did not create.
+- Anonymous access (no account), re-verified on 2026-12-12: 400 credits/day in the `/states` bucket
+  (`X-Rate-Limit-Remaining: 397` after our test calls), 10 s time resolution. Our query box (radius
+  plus 10 km, at most 60 km) is about 2 square degrees, so each call costs **1 credit**.
+- **User decision (2026-12): anonymous OpenSky is allowed as a last-resort fallback.** Without client
+  credentials the provider is marked `last_resort`. It is tried only when every keyless
+  readsb-style provider (adsb.fi, adsb.lol) is *failing* (an error this cycle, in error backoff, or
+  quota exhausted). It is not tried when one is merely waiting for its pacing slot. It is paced to
+  1 call per 240 s (400/day minus a 10 % reserve) and hard-capped at 95 % of 400 per rolling 24 h,
+  with persisted quota state as for adsb.lol.
+- With a client id and secret (free OpenSky account, not created by us) OpenSky becomes a regular
+  provider with 4,000 credits/day.
 
 ## Enrichment: adsbdb.com (https://github.com/mrjackwills/adsbdb)
 - `GET https://api.adsbdb.com/v0/callsign/{CALLSIGN}` returns
   `{"response": {"flightroute": {callsign, callsign_iata, airline{name, icao, iata, callsign, …}, origin{…}, destination{…}}}}`.
-  `airline` can be null. An unknown callsign returns **404 `{"response":"unknown callsign"}`**.
+  `airline` can be null. An unknown callsign returns **404 `{"response":"unknown callsign"}`**. A
+  malformed callsign (fewer than 4 or more than 8 characters) returns **400 `{"response":"invalid
+  callsign: …"}`**. FlightWall only queues callsigns matching `^[A-Z0-9]{4,8}$` and only real 24-bit
+  hexes, and caches any 4xx except 429 as "unknown". 429, 5xx and network errors are retried
+  later: the item moves to the back of the queue, so it never blocks the others, and the worker
+  backs off for 30 s, doubling up to 10 min.
 - `GET https://api.adsbdb.com/v0/aircraft/{HEX}` returns
   `{"response": {"aircraft": {type, icao_type, manufacturer, mode_s, registration, registered_owner, …}}}`.
   An unknown hex returns **404 `{"response":"unknown aircraft"}`**.
 - Rate limit, read from the source (`src/db/redis/ratelimit.rs`): 512 requests/minute per IP; above
   1,024 the IP is blocked for 5 minutes. FlightWall sends at most 2 requests per second, from a single
   worker, and only for aircraft in range. It caches routes for 24 h (unknown routes 6 h) and aircraft
-  for 30 days (unknown aircraft 7 days). The cache file in `cache_dir()` is written at most every
-  10 minutes and at stop.
+  for 30 days (unknown aircraft 7 days). The cache files in `cache_dir()` are written at most
+  **once an hour** and at stop, and only when new entries were added (expiry alone never causes a
+  write). Entries stamped in the future (the wall clock stepped back) count as expired.
 - Licence note in the README: route data is the work of David Taylor and Jim Mason "and may not be
   copied, published, or incorporated into other databases" without permission. FlightWall only
   displays single lookups and keeps a local cache; the cache is never committed or redistributed.

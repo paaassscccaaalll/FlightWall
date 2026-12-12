@@ -101,7 +101,7 @@ def test_extrapolate():
     moved = T.extrapolate(a, 60)
     assert geo.haversine_km(a.lat, a.lon, moved.lat, moved.lon) == pytest.approx(11.112, rel=1e-3)
     capped = T.extrapolate(a, 1000)
-    assert geo.haversine_km(a.lat, a.lon, capped.lat, capped.lon) == pytest.approx(11.112 * 1.5, rel=1e-3)
+    assert geo.haversine_km(a.lat, a.lon, capped.lat, capped.lon) == pytest.approx(11.112 * 5, rel=1e-3)
     g = ac(on_ground=True, ground_speed_kt=20, track_deg=0)
     assert T.extrapolate(g, 60) is g
 
@@ -125,8 +125,9 @@ class ListProvider(P.PositionProvider):
 
 
 def make_tracker(tmp_path, clock, provider, c=None):
-    db = AdsbdbClient(tmp_path, session=FakeSession(lambda *a: FakeResponse(404)), clock=clock)
-    return T.Tracker(c or cfg(radius_km=15), cache_dir=tmp_path, providers=[provider], adsbdb=db, clock=clock)
+    db = AdsbdbClient(tmp_path, session=FakeSession(lambda *a: FakeResponse(404)), clock=clock, mono=clock)
+    return T.Tracker(c or cfg(radius_km=15), cache_dir=tmp_path, providers=[provider], adsbdb=db,
+                     clock=clock, mono=clock)
 
 
 def test_tracker_poll_filter_sort_and_status(tmp_path):
@@ -145,7 +146,7 @@ def test_tracker_poll_filter_sort_and_status(tmp_path):
     assert fl[2].distance_km == pytest.approx(13.3, abs=0.1)
     assert t.provider_status()["fake"]["calls"] == 1 and "adsbdb" in t.provider_status()
     assert t.stats()["flights_today"] == 3
-    assert {k for _, k in t.adsbdb._pending} == {"near", "mid", "far"}
+    assert not t.adsbdb._pending   # "near"/"far" are not valid ICAO hexes: never queued
 
 
 def test_tracker_offline_keeps_last_flights_then_drops(tmp_path):
@@ -157,9 +158,12 @@ def test_tracker_offline_keeps_last_flights_then_drops(tmp_path):
     p.result = P.ProviderError("fake: down")
     clock.advance(20)
     assert not t.poll_once()
-    assert not t.online and len(t.flights()) == 1
+    # one failed poll does not flip `online`; it is based on the age of the last success
+    assert t.online and len(t.flights()) == 1
     assert t.errors()[-1]["msg"] == "fake: down" and t.errors()[-1]["ts"] == clock.t
-    clock.advance(T.KEEP_OFFLINE_S)
+    clock.advance(t.online_window_s())
+    assert not t.online
+    clock.advance(t.horizon_s())
     assert t.flights() == []
 
 

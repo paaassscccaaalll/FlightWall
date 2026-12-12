@@ -38,7 +38,7 @@ def test_parse_aircraft_fixture():
 def test_cache_ttl_negative_and_persistence(tmp_path):
     clock = Clock()
     path = tmp_path / "c.json"
-    c = PersistentCache(path, flush_interval=600, clock=clock)
+    c = PersistentCache(path, flush_interval=600, clock=clock, mono=clock)
     c.set("a", {"x": 1}, ttl=100)
     c.set("neg", None, ttl=50)
     assert c.get("a") == {"x": 1} and c.get("neg") is None and "neg" in c and "zzz" not in c
@@ -50,13 +50,13 @@ def test_cache_ttl_negative_and_persistence(tmp_path):
     assert not c.maybe_flush()                      # nothing dirty
     c.set("b", 2, ttl=10_000)
     c.flush()
-    c2 = PersistentCache(path, clock=clock)
+    c2 = PersistentCache(path, clock=clock, mono=clock)
     assert "a" not in c2 and c2.get("b") == 2       # expired entries not restored
 
 
 def test_cache_size_cap(tmp_path):
     clock = Clock()
-    c = PersistentCache(None, max_entries=10, clock=clock)
+    c = PersistentCache(None, max_entries=10, clock=clock, mono=clock)
     for i in range(25):
         c.set(str(i), i, ttl=1000)
         clock.advance(1)
@@ -70,7 +70,8 @@ def test_cache_corrupt_file(tmp_path):
 
 
 def _client(tmp_path, handler, clock=None):
-    return A.AdsbdbClient(tmp_path, session=FakeSession(handler), clock=clock or Clock())
+    clock = clock or Clock()
+    return A.AdsbdbClient(tmp_path, session=FakeSession(handler), clock=clock, mono=clock)
 
 
 def test_client_lookup_cache_and_negative(tmp_path):

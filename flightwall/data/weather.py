@@ -17,7 +17,8 @@ from typing import Callable
 
 import requests
 
-from .http import TIMEOUT, new_session
+from .http import fetch as http_fetch
+from .http import new_session
 
 log = logging.getLogger(__name__)
 
@@ -86,11 +87,16 @@ def parse_open_meteo(body: dict, fetched_at: float | None = None) -> Weather | N
 
 
 class WeatherService:
-    def __init__(self, session: requests.Session | None = None, clock: Callable[[], float] = time.time):
+    """Ages are measured with the monotonic clock (immune to wall-clock steps);
+    Weather.fetched_at stays a wall time for display."""
+
+    def __init__(self, session: requests.Session | None = None, clock: Callable[[], float] = time.time,
+                 mono: Callable[[], float] = time.monotonic):
         self._session = session
         self.clock = clock
-        self._cache: dict[tuple[float, float], Weather] = {}
-        self._failed: dict[tuple[float, float], float] = {}
+        self.mono = mono
+        self._cache: dict[tuple[float, float], tuple[Weather, float]] = {}  # key -> (weather, mono time)
+        self._failed: dict[tuple[float, float], float] = {}                 # key -> mono time
         self._inflight: set[tuple[float, float]] = set()
         self._lock = threading.Lock()
 
@@ -107,11 +113,12 @@ class WeatherService:
     def get(self, lat: float, lon: float, block: bool = False) -> Weather | None:
         try:
             key = self._key(float(lat), float(lon))
-            now = self.clock()
+            now = self.mono()
             with self._lock:
-                w = self._cache.get(key)
-                fresh = w is not None and now - w.fetched_at < TTL_S
-                recently_failed = now - self._failed.get(key, -1e18) < RETRY_AFTER_FAIL_S
+                e = self._cache.get(key)
+                fresh = e is not None and now - e[1] < TTL_S
+                failed_at = self._failed.get(key)
+                recently_failed = failed_at is not None and now - failed_at < RETRY_AFTER_FAIL_S
                 start = not fresh and not recently_failed and key not in self._inflight
                 if start:
                     self._inflight.add(key)
@@ -121,9 +128,9 @@ class WeatherService:
                 else:
                     threading.Thread(target=self._fetch, args=(key,), name="weather", daemon=True).start()
             with self._lock:
-                w = self._cache.get(key)
-            if w is not None and self.clock() - w.fetched_at < STALE_OK_S:
-                return w
+                e = self._cache.get(key)
+            if e is not None and self.mono() - e[1] < STALE_OK_S:
+                return e[0]
             return None
         except Exception:
             log.exception("get_weather failed")
@@ -131,25 +138,25 @@ class WeatherService:
 
     def _fetch(self, key: tuple[float, float]) -> None:
         try:
-            r = self.session.get(URL, params={
+            r = http_fetch(self.session, "GET", URL, params={
                 "latitude": key[0], "longitude": key[1],
                 "current": "temperature_2m,weather_code,is_day",
                 "timezone": "auto",
-            }, timeout=TIMEOUT)
+            })
             r.raise_for_status()
             w = parse_open_meteo(r.json(), self.clock())
             if w is None:
                 raise ValueError("unexpected Open-Meteo response")
             with self._lock:
-                self._cache[key] = w
+                self._cache[key] = (w, self.mono())
                 self._failed.pop(key, None)
                 if len(self._cache) > MAX_ENTRIES:
-                    oldest = min(self._cache, key=lambda k: self._cache[k].fetched_at)
+                    oldest = min(self._cache, key=lambda k: self._cache[k][1])
                     del self._cache[oldest]
         except Exception as e:
             log.warning("weather fetch %s failed: %s", key, e)
             with self._lock:
-                self._failed[key] = self.clock()
+                self._failed[key] = self.mono()
         finally:
             with self._lock:
                 self._inflight.discard(key)

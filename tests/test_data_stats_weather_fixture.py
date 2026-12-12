@@ -28,7 +28,7 @@ def _noon(clock):
 def test_stats_records_and_airline(tmp_path):
     clock = Clock()
     _noon(clock)
-    s = S.DailyStats(tmp_path / "s.json", clock=clock)
+    s = S.DailyStats(tmp_path / "s.json", clock=clock, mono=clock)
     lhr = Route(callsign="SWR318", airline=Airline(icao="SWR", callsign="SWISS"),
                 origin=Airport(icao="LSZH", iata="ZRH", lat=47.46, lon=8.55),
                 destination=Airport(icao="EGLL", iata="LHR", lat=51.47, lon=-0.46))
@@ -50,7 +50,7 @@ def test_stats_persist_restore_and_rollover(tmp_path):
     clock = Clock()
     _noon(clock)
     path = tmp_path / "s.json"
-    s = S.DailyStats(path, clock=clock)
+    s = S.DailyStats(path, clock=clock, mono=clock)
     s.update([fl("a"), fl("b")])
     s.maybe_save()
     assert not path.exists()                      # not yet: at most every 10 min
@@ -58,9 +58,9 @@ def test_stats_persist_restore_and_rollover(tmp_path):
     s.maybe_save()
     assert path.exists()
     clock.advance(3600)
-    assert S.DailyStats(path, clock=clock).snapshot()["flights_today"] == 2   # same day: restored
+    assert S.DailyStats(path, clock=clock, mono=clock).snapshot()["flights_today"] == 2   # same day: restored
     clock.advance(24 * 3600)
-    assert S.DailyStats(path, clock=clock).snapshot()["flights_today"] == 0   # next day: fresh
+    assert S.DailyStats(path, clock=clock, mono=clock).snapshot()["flights_today"] == 0   # next day: fresh
     s.update([fl("z")])                           # running instance rolls over at midnight
     snap = s.snapshot()
     assert snap["flights_today"] == 1 and snap["highest"]["hex"] == "z"
@@ -93,7 +93,7 @@ def test_weather_service_cache_and_never_raises():
         return answers.pop(0) if answers else FakeResponse(200, body)
 
     sess = FakeSession(h)
-    svc = W.WeatherService(sess, clock=clock)
+    svc = W.WeatherService(sess, clock=clock, mono=clock)
     w = svc.get(47.4512, 8.5598, block=True)
     assert w is not None and len(sess.calls) == 1
     assert svc.get(47.452, 8.56, block=True) is w and len(sess.calls) == 1   # same ~1 km cell, cached
@@ -130,7 +130,7 @@ def test_fixture_tracker_offline(monkeypatch):
     clock = Clock()
     c = Config()
     c.location.lat, c.location.lon, c.location.radius_km = 47.45, 8.56, 20
-    t = FixtureTracker(c, clock=clock)
+    t = FixtureTracker(c, clock=clock, mono=clock)
     t.start()
     fl1 = t.flights()
     assert len(fl1) >= 5 and t.online
@@ -154,7 +154,7 @@ def test_fixture_tracker_offline(monkeypatch):
 def test_fixture_tracker_follows_home():
     c = Config()
     c.location.lat, c.location.lon = 40.64, -73.78     # New York
-    t = FixtureTracker(c, clock=Clock())
+    t = FixtureTracker(c, clock=Clock(), mono=Clock())
     fl = t.flights()
     assert fl and all(f.distance_km <= c.location.radius_km for f in fl)
     assert any(f.route and f.route.destination for f in fl)   # routes kept despite shift

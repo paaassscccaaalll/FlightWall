@@ -8,28 +8,37 @@ Quotas (verified 2026-12, see docs/DATA_SOURCES.md):
   adsbfi        keyless, 1 request/s, personal non-commercial use, attribution
   adsblol       keyless 500 requests/day per IP (free keys: 1,000 or 7,200/day)
   airplaneslive paid API key required since 2025/26 (403 without one)
-  opensky       anonymous 400 credits/day, OAuth2 client 4,000/day; 1 credit per
-                small bbox query. Only used here when credentials are configured.
+  opensky       OAuth2 client 4,000 credits/day (regular provider); without
+                credentials anonymous 400/day, used only as a last resort when
+                the keyless readsb-style providers are all failing. 1 credit per
+                small bbox query.
 
 ProviderChain tries the providers in the configured order, skips ones that are
 backing off after errors or that would exceed their daily budget, and paces
-budget-limited providers so a day's quota lasts the whole day.
+budget-limited providers so a day's quota lasts the whole day. Quota usage of
+budgeted providers is persisted (rarely, atomically) so restarts or a crash
+loop cannot exceed it, and after a (re)start a budgeted provider is not called
+before one pacing interval has passed.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any, Callable, Iterable
 
 import requests
 
+from ..config import atomic_write_text
 from ..models import Aircraft
 from . import geo
-from .http import TIMEOUT, new_session
+from .http import fetch as http_fetch
+from .http import new_session
 
 log = logging.getLogger(__name__)
 
@@ -212,10 +221,12 @@ class PositionProvider:
 
     name = "base"
     #: Daily request quota (None = only short-term rate limits). The chain
-    #: paces requests so the quota spreads over 24 h.
+    #: paces requests so the quota spreads over 24 h, and persists its usage.
     daily_budget: int | None = None
     #: Minimum seconds between two requests regardless of budget.
     min_interval_s: float = 1.0
+    #: Only used when every regular provider is failing (not merely pacing).
+    last_resort: bool = False
 
     def __init__(self, session: requests.Session | None = None, api_key: str = ""):
         self.session = session or new_session()
@@ -231,7 +242,7 @@ class PositionProvider:
     # shared GET with uniform error mapping
     def _get_json(self, url: str, **kw) -> Any:
         try:
-            r = self.session.get(url, timeout=TIMEOUT, **kw)
+            r = http_fetch(self.session, "GET", url, **kw)
         except requests.RequestException as e:
             raise ProviderError(f"{self.name}: network error ({type(e).__name__})") from e
         if r.status_code == 429:
@@ -297,43 +308,49 @@ class AirplanesLiveProvider(PositionProvider):
 
 
 class OpenSkyProvider(PositionProvider):
-    """OpenSky Network /states/all with OAuth2 client credentials.
+    """OpenSky Network /states/all.
 
-    Never required: without credentials the provider reports itself as not
-    configured (anonymous access exists, 400 credits/day, but is not used).
+    With OAuth2 client credentials: a regular provider (4,000 credits/day).
+    Without: anonymous access (400 credits/day, 10 s resolution) as a
+    *last resort* only, i.e. when the keyless readsb-style providers are all
+    failing. Our bounding box is far below 25 sq deg, so each call costs 1 credit.
     """
 
     name = "opensky"
     base_url = "https://opensky-network.org/api"
     token_url = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
-    daily_budget = 4000  # standard user, 1 credit per bbox <= 25 sq deg
+    AUTH_DAILY = 4000
+    ANON_DAILY = 400
 
-    def __init__(self, session=None, client_id: str = "", client_secret: str = "", allow_anonymous: bool = False):
+    def __init__(self, session=None, client_id: str = "", client_secret: str = "",
+                 allow_anonymous: bool = True, mono: Callable[[], float] = time.monotonic):
         super().__init__(session)
-        self.client_id = client_id.strip()
-        self.client_secret = client_secret.strip()
+        self.client_id = (client_id or "").strip()
+        self.client_secret = (client_secret or "").strip()
         self.allow_anonymous = allow_anonymous
+        self.mono = mono
         self._token: str | None = None
-        self._token_exp = 0.0
-        if not self.client_id and allow_anonymous:
-            self.daily_budget = 400
+        self._token_exp = 0.0  # monotonic
+        self.anonymous = not (self.client_id and self.client_secret)
+        self.daily_budget = self.ANON_DAILY if self.anonymous else self.AUTH_DAILY
+        self.last_resort = self.anonymous
 
     def available(self):
-        if self.client_id and self.client_secret:
+        if not self.anonymous or self.allow_anonymous:
             return None
-        return None if self.allow_anonymous else "no OpenSky client id/secret configured"
+        return "no OpenSky client id/secret configured"
 
     def _get_token(self, force: bool = False) -> str | None:
-        if not (self.client_id and self.client_secret):
+        if self.anonymous:
             return None
-        if not force and self._token and time.time() < self._token_exp:
+        if not force and self._token and self.mono() < self._token_exp:
             return self._token
         try:
-            r = self.session.post(self.token_url, data={
+            r = http_fetch(self.session, "POST", self.token_url, data={
                 "grant_type": "client_credentials",
                 "client_id": self.client_id,
                 "client_secret": self.client_secret,
-            }, timeout=TIMEOUT)
+            })
         except requests.RequestException as e:
             raise ProviderError(f"opensky: token request failed ({type(e).__name__})") from e
         if r.status_code != 200:
@@ -342,7 +359,7 @@ class OpenSkyProvider(PositionProvider):
             j = r.json()
             self._token = j["access_token"]
             # tokens live 30 min; refresh a minute early
-            self._token_exp = time.time() + max(60.0, float(j.get("expires_in", 1800)) - 60)
+            self._token_exp = self.mono() + max(60.0, float(j.get("expires_in", 1800)) - 60)
         except (ValueError, KeyError, TypeError) as e:
             raise ProviderError("opensky: malformed token response") from e
         return self._token
@@ -390,7 +407,7 @@ def build_providers(config, session: requests.Session | None = None) -> list[Pos
             continue
         if name == OpenSkyProvider.name:
             os_cfg = config.data.opensky
-            out.append(OpenSkyProvider(session, os_cfg.client_id, os_cfg.client_secret))
+            out.append(OpenSkyProvider(session, os_cfg.client_id, os_cfg.client_secret, allow_anonymous=True))
         elif name in PROVIDER_CLASSES:
             out.append(PROVIDER_CLASSES[name](session, api_key=keys.get(name, "")))
         else:
@@ -401,19 +418,27 @@ def build_providers(config, session: requests.Session | None = None) -> list[Pos
 # ----------------------------------------------------------------------- chain
 
 class _State:
+    """Per-provider bookkeeping.
+
+    Intervals (pacing, backoff) use the monotonic clock. The daily quota uses
+    wall-clock timestamps because it must survive restarts (persisted).
+    """
     __slots__ = ("last_success", "last_error", "last_error_at", "calls", "failures",
-                 "consecutive_failures", "backoff_until", "recent", "last_call")
+                 "consecutive_failures", "backoff_until", "recent", "last_call", "last_call_wall",
+                 "failing")
 
     def __init__(self):
-        self.last_success: float | None = None
+        self.last_success: float | None = None      # wall, for display
         self.last_error: str | None = None
-        self.last_error_at: float | None = None
+        self.last_error_at: float | None = None     # wall, for display
         self.calls = 0
         self.failures = 0
         self.consecutive_failures = 0
-        self.backoff_until = 0.0
-        self.recent: deque[float] = deque()  # request times within the last 24 h
-        self.last_call = 0.0
+        self.backoff_until = 0.0                    # monotonic
+        self.recent: deque[float] = deque()         # wall times of budgeted calls (24 h)
+        self.last_call: float | None = None         # monotonic
+        self.last_call_wall: float | None = None    # wall, persisted
+        self.failing = False                        # last attempt failed / quota exhausted
 
 
 class AllProvidersFailed(ProviderError):
@@ -430,18 +455,78 @@ class ProviderChain:
     BACKOFF_BASE_S = 15.0
     BACKOFF_MAX_S = 600.0
     DAY = 86400.0
+    CLOCK_SLACK_S = 300.0       # tolerated wall-clock drift for persisted timestamps
+    SAVE_INTERVAL_S = 600.0
 
-    def __init__(self, providers: Iterable[PositionProvider], clock: Callable[[], float] = time.time):
+    def __init__(self, providers: Iterable[PositionProvider], clock: Callable[[], float] = time.time,
+                 mono: Callable[[], float] = time.monotonic, state_path: Path | None = None):
         self.providers = list(providers)
-        self.clock = clock
+        self.clock = clock          # wall
+        self.mono = mono
+        self.state_path = state_path
         self._lock = threading.Lock()
         self._state: dict[str, _State] = {p.name: _State() for p in self.providers}
+        self._dirty = False
+        self._last_save = mono()
+        now_m = mono()
+        for p in self.providers:
+            if p.daily_budget:
+                # Fresh start (maybe a crash loop): wait one pacing interval before
+                # using a budgeted provider, unless persisted state says otherwise.
+                self._state[p.name].last_call = now_m
+        self._load_state()
 
     def adopt_state(self, other: "ProviderChain") -> None:
-        """Keep counters/backoff of providers that survive a config change."""
+        """Keep counters/backoff/quota of providers that survive a config change."""
         for name, st in other._state.items():
             if name in self._state:
                 self._state[name] = st
+
+    # quota persistence -----------------------------------------------------
+    def _load_state(self) -> None:
+        if not self.state_path or not self.state_path.exists():
+            return
+        try:
+            raw = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("not an object")
+        except Exception as e:
+            log.warning("ignoring unreadable provider quota file %s: %s", self.state_path, e)
+            return
+        now_w = self.clock()
+        for p in self.providers:
+            rec = raw.get(p.name)
+            if not p.daily_budget or not isinstance(rec, dict):
+                continue
+            st = self._state[p.name]
+            recent = [float(t) for t in rec.get("recent", []) if isinstance(t, (int, float))]
+            st.recent = deque(sorted(recent))
+            self._prune(st, now_w)
+            lc = rec.get("last_call")
+            if isinstance(lc, (int, float)):
+                # Kept for status/saving only: pacing after a start always waits a
+                # full interval (set in __init__), which is later than any
+                # persisted call, and is immune to wall-clock steps.
+                st.last_call_wall = float(lc)
+
+    def save_state(self) -> None:
+        if not self.state_path or not self._dirty:
+            return
+        with self._lock:
+            data = {p.name: {"last_call": self._state[p.name].last_call_wall,
+                             "recent": list(self._state[p.name].recent)}
+                    for p in self.providers if p.daily_budget}
+            self._dirty = False
+            self._last_save = self.mono()
+        try:
+            atomic_write_text(self.state_path, json.dumps(data, separators=(",", ":")))
+        except OSError as e:
+            log.warning("could not save provider quota state: %s", e)
+            self._dirty = True
+
+    def maybe_save_state(self) -> None:
+        if self._dirty and self.mono() - self._last_save >= self.SAVE_INTERVAL_S:
+            self.save_state()
 
     # pacing ---------------------------------------------------------------
     def _pace_interval(self, p: PositionProvider) -> float:
@@ -450,17 +535,28 @@ class ProviderChain:
             return max(p.min_interval_s, self.DAY / (p.daily_budget * 0.9))
         return p.min_interval_s
 
-    def _due(self, p: PositionProvider, st: _State, now: float) -> bool:
-        if now < st.backoff_until:
+    def slowest_interval(self) -> float:
+        """Longest pacing interval among usable providers (for staleness/online)."""
+        return max([self._pace_interval(p) for p in self.providers if p.available() is None] or [0.0])
+
+    def _prune(self, st: _State, now_w: float) -> None:
+        # Drop calls older than a day, and calls stamped more than a day in the
+        # future (the wall clock jumped back a lot): those would otherwise block
+        # the quota for that long. Smaller future offsets still count (safe side).
+        st.recent = deque(t for t in st.recent if now_w - self.DAY < t <= now_w + self.DAY)
+
+    def _exhausted(self, p: PositionProvider, st: _State, now_w: float) -> bool:
+        if not p.daily_budget:
             return False
-        if now - st.last_call < self._pace_interval(p):
+        self._prune(st, now_w)
+        return len(st.recent) >= p.daily_budget * 0.95
+
+    def _due(self, p: PositionProvider, st: _State, now_m: float, now_w: float) -> bool:
+        if now_m < st.backoff_until:
             return False
-        if p.daily_budget:
-            while st.recent and now - st.recent[0] > self.DAY:
-                st.recent.popleft()
-            if len(st.recent) >= p.daily_budget * 0.95:
-                return False
-        return True
+        if st.last_call is not None and now_m - st.last_call < self._pace_interval(p):
+            return False
+        return not self._exhausted(p, st, now_w)
 
     # main ------------------------------------------------------------------
     def fetch(self, lat: float, lon: float, radius_km: float) -> tuple[str, list[Aircraft]]:
@@ -471,18 +567,29 @@ class ProviderChain:
         """
         errors: list[str] = []
         tried = False
-        for p in self.providers:
+        regular_ok = False   # some regular provider is fine (succeeded lately or just pacing)
+        # Regular providers in configured order first, last-resort ones after them.
+        for p in sorted(self.providers, key=lambda q: q.last_resort):
             st = self._state[p.name]
-            now = self.clock()
             if p.available() is not None:
                 continue
+            now_m, now_w = self.mono(), self.clock()
             with self._lock:
-                if not self._due(p, st, now):
+                if p.last_resort and regular_ok:
+                    continue
+                if not self._due(p, st, now_m, now_w):
+                    if not p.last_resort and not st.failing and now_m >= st.backoff_until \
+                            and not self._exhausted(p, st, now_w):
+                        regular_ok = True   # only pacing: it will deliver soon
+                    if self._exhausted(p, st, now_w):
+                        st.failing = True
                     continue
                 st.calls += 1
-                st.last_call = now
+                st.last_call = now_m
                 if p.daily_budget:
-                    st.recent.append(now)
+                    st.recent.append(now_w)
+                    st.last_call_wall = now_w
+                    self._dirty = True
             tried = True
             try:
                 result = p.fetch(lat, lon, radius_km)
@@ -495,33 +602,36 @@ class ProviderChain:
                 st.last_success = self.clock()
                 st.consecutive_failures = 0
                 st.backoff_until = 0.0
+                st.failing = False
             return p.name, result
         if not tried:
+            raise NothingDue("no provider due")
+        if regular_ok and not errors:
             raise NothingDue("no provider due")
         raise AllProvidersFailed("; ".join(errors) or "no usable position provider")
 
     def _failed(self, p: PositionProvider, st: _State, msg: str, exc: Exception) -> None:
-        now = self.clock()
+        now_m = self.mono()
         with self._lock:
             st.failures += 1
             st.consecutive_failures += 1
+            st.failing = True
             st.last_error = msg
-            st.last_error_at = now
+            st.last_error_at = self.clock()
             delay = min(self.BACKOFF_MAX_S, self.BACKOFF_BASE_S * 2 ** (st.consecutive_failures - 1))
             if isinstance(exc, RateLimited) and exc.retry_after:
                 # Honour Retry-After (may be hours for a daily quota), capped at a day.
                 delay = max(delay, min(self.DAY, exc.retry_after))
-            st.backoff_until = now + delay
+            st.backoff_until = now_m + delay
         log.warning("%s (backing off %.0f s)", msg, delay)
 
     def status(self) -> dict[str, dict]:
-        now = self.clock()
+        now_m, now_w = self.mono(), self.clock()
         out = {}
         with self._lock:
             for p in self.providers:
                 st = self._state[p.name]
-                while st.recent and now - st.recent[0] > self.DAY:
-                    st.recent.popleft()
+                self._prune(st, now_w)
                 reason = p.available()
                 out[p.name] = {
                     "last_success": st.last_success,
@@ -530,8 +640,10 @@ class ProviderChain:
                     "calls": st.calls,
                     "failures": st.failures,
                     "enabled": reason is None,
-                    "backoff_until": st.backoff_until if st.backoff_until > now else None,
+                    # reported as wall time for the UI
+                    "backoff_until": now_w + (st.backoff_until - now_m) if st.backoff_until > now_m else None,
                     "daily_budget": p.daily_budget,
                     "used_24h": len(st.recent) if p.daily_budget else None,
+                    "last_resort": p.last_resort,
                 }
         return out

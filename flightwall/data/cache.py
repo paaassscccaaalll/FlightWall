@@ -1,9 +1,17 @@
 """Small TTL cache persisted as JSON, written rarely to spare the SD card.
 
-Entries are stored as  key -> [expires_at, stored_at, value]  where value is any
-JSON-serialisable object, or None for a cached negative result ("unknown").
-Writes happen only via maybe_flush() (at most every flush_interval seconds and
-only if something changed) and flush() at shutdown.
+Entries are stored as  key -> [expires_at, stored_at, value]  (wall-clock unix
+times, so they survive restarts) where value is any JSON-serialisable object,
+or None for a cached negative result ("unknown").
+
+Wall-clock steps: an entry whose stored_at lies in the future (the clock went
+back, e.g. before NTP sync on a Pi without RTC) counts as expired, so nothing
+can stay "fresh" for longer than its TTL plus a small slack. A forward jump
+simply expires entries.
+
+Writes happen only via maybe_flush() (at most every flush_interval seconds of
+monotonic time and only if something was added) and flush() at shutdown.
+Expiry alone never marks the cache dirty.
 """
 
 from __future__ import annotations
@@ -20,20 +28,26 @@ from ..config import atomic_write_text
 log = logging.getLogger(__name__)
 
 _MISSING = object()
+CLOCK_SLACK_S = 300.0
 
 
 class PersistentCache:
-    def __init__(self, path: Path | None, max_entries: int = 5000, flush_interval: float = 600.0,
-                 clock: Callable[[], float] = time.time):
+    def __init__(self, path: Path | None, max_entries: int = 5000, flush_interval: float = 3600.0,
+                 clock: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic):
         self.path = path
         self.max_entries = max_entries
         self.flush_interval = flush_interval
         self.clock = clock
+        self.mono = mono
         self._data: dict[str, list] = {}
         self._lock = threading.Lock()
         self._dirty = False
-        self._last_flush = clock()
+        self._last_flush = mono()
         self._load()
+
+    @staticmethod
+    def _valid(e: list, now: float) -> bool:
+        return e[1] - CLOCK_SLACK_S <= now < e[0]
 
     def _load(self) -> None:
         if not self.path or not self.path.exists():
@@ -42,7 +56,9 @@ class PersistentCache:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             now = self.clock()
             self._data = {k: v for k, v in raw.items()
-                          if isinstance(v, list) and len(v) == 3 and v[0] > now}
+                          if isinstance(k, str) and isinstance(v, list) and len(v) == 3
+                          and isinstance(v[0], (int, float)) and isinstance(v[1], (int, float))
+                          and self._valid(v, now)}
             log.info("loaded %d cache entries from %s", len(self._data), self.path)
         except Exception as e:  # corrupt cache is never fatal
             log.warning("ignoring unreadable cache %s: %s", self.path, e)
@@ -56,11 +72,10 @@ class PersistentCache:
         """
         with self._lock:
             e = self._data.get(key)
-            if e is not None and e[0] > self.clock():
+            if e is not None and self._valid(e, self.clock()):
                 return e[2]
-            if e is not None:
-                del self._data[key]
-                self._dirty = True
+            # Expired entries are just left in place: they are skipped when
+            # read, overwritten on set, and dropped at the next flush/evict.
         if default is _MISSING:
             raise KeyError(key)
         return default
@@ -81,29 +96,31 @@ class PersistentCache:
                 self._evict(now)
 
     def _evict(self, now: float) -> None:
-        # Drop expired first, then the oldest-stored entries down to 90 % of the cap.
-        self._data = {k: v for k, v in self._data.items() if v[0] > now}
+        # Drop invalid first, then the oldest-stored entries down to 90 % of the cap.
+        self._data = {k: v for k, v in self._data.items() if self._valid(v, now)}
         excess = len(self._data) - int(self.max_entries * 0.9)
         if excess > 0:
             for k, _ in sorted(self._data.items(), key=lambda kv: kv[1][1])[:excess]:
                 del self._data[k]
 
     def __len__(self) -> int:
-        return len(self._data)
+        now = self.clock()
+        with self._lock:
+            return sum(1 for e in self._data.values() if self._valid(e, now))
 
     def maybe_flush(self) -> bool:
-        if self._dirty and self.clock() - self._last_flush >= self.flush_interval:
+        if self._dirty and self.mono() - self._last_flush >= self.flush_interval:
             return self.flush()
         return False
 
     def flush(self) -> bool:
         if not self.path or not self._dirty:
             return False
-        with self._lock:
+        with self._lock:  # only the snapshot is taken under the lock, not the write
             now = self.clock()
-            snapshot = {k: v for k, v in self._data.items() if v[0] > now}
+            snapshot = {k: v for k, v in self._data.items() if self._valid(v, now)}
             self._dirty = False
-            self._last_flush = now
+            self._last_flush = self.mono()
         try:
             atomic_write_text(self.path, json.dumps(snapshot, separators=(",", ":"), ensure_ascii=False))
             return True

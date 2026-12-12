@@ -31,7 +31,11 @@ REPO = Path(__file__).resolve().parent.parent
 ASSETS = REPO / "assets"
 AIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
 AIRLINES_URL = "https://raw.githubusercontent.com/jpatokal/openflights/master/data/airlines.dat"
-USER_AGENT = "FlightWall/0.1 (+https://github.com/flightwall)"
+try:  # same generic User-Agent as the app (flightwall installed or run from the repo)
+    sys.path.insert(0, str(REPO))
+    from flightwall.data.http import USER_AGENT
+except ImportError:  # pragma: no cover
+    USER_AGENT = "FlightWall/0.1 (+https://github.com/paaassscccaaalll/FlightWall)"
 
 log = logging.getLogger("build_airports")
 
