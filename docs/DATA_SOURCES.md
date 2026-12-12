@@ -223,7 +223,8 @@ Code: `flightwall/data/logos.py` (`LogoCache`, `process_logo`). Checked on 2026-
     mark. It is the right shape for 16×16.
   - The plain variant (`/64/64/LX.png`) is a transparent wide wordmark, unreadable at 16 px.
   - Unknown-looking codes (`ZZ`, `0Q`) also returned real logos, so I could not observe the
-    "unknown" answer. 4xx and non-image answers are treated as "no logo".
+    "unknown" answer. 4xx and non-image answers are treated as "no logo". No placeholder-image
+    detection is implemented, because no IATA code could be confirmed as unassigned to test against.
 - **Terms:** Travelpayouts offers airline logos to partners (help article "Airline logos by
   Aviasales", https://support.travelpayouts.com/hc/en-us/articles/203956073). The documented URL is
   `img.wway.io/pics/root/{IATA}@png?exar=1&rs=fit:W:H`; `pics.avs.io` is the CDN Aviasales uses.
@@ -234,7 +235,19 @@ Code: `flightwall/data/logos.py` (`LogoCache`, `process_logo`). Checked on 2026-
 - **Caching:**
   - one raw PNG per airline (`LX.png`), written once and atomically;
   - "no logo" results are written as `LX.none` and retried after 30 days;
-  - at most 600 files; corrupt files are ignored, deleted and fetched again once.
+  - at most 600 files. When the cache is full, expired `.none` markers are deleted first, then the
+    oldest markers to make room for a logo (the negative stays known in RAM). Anything that still
+    cannot be written (cache full, disk error) is kept in RAM, so it is never downloaded again while
+    the process runs. The warning is logged at most once per hour;
+  - on start, leftover `.*.tmp` files (power loss during a write), non-canonical names such as
+    `lx.png` and files over 256 kB are deleted. Corrupt files are deleted and fetched again once.
+- **Untrusted images:** files are opened as PNG only. Before any pixel data is decoded, the image
+  must be at most 512×512 pixels with no side over 1024, and must not be animated. Rejected images,
+  and bodies over 256 kB, count as "no logo" (negative, retried after 30 days), including files
+  already in the cache. Pillow's global `MAX_IMAGE_PIXELS` is left unchanged.
+- **Threads:** `logo_for()` only reads a RAM cache of processed images. On a miss it queues a job
+  for the worker: decode and process from disk, or download. The logo appears a frame or two later.
+  A freshly downloaded logo is served at 16 px straight away.
 - **Rate:** at most 1 request per 4 s from one background worker, queue of at most 50. Requests
   are made only for airlines of flights in range and for the airline of a displayed fare. Network
   errors, 429 and 5xx cause a backoff (30 s, doubling up to 10 min).

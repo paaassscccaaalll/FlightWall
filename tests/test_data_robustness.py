@@ -441,8 +441,9 @@ def test_http_deadline_aborts_slow_trickle(monkeypatch):
 
 def test_http_body_size_cap():
     r = TrickleResponse([b"x" * 1000] * 10, lambda: None)
-    with pytest.raises(requests.RequestException):
+    with pytest.raises(H.ResponseTooLarge):          # a RequestException subclass
         H.fetch(FakeSession(lambda *a: r), "GET", "http://x", max_bytes=5000)
+    assert issubclass(H.ResponseTooLarge, requests.RequestException)
 
 
 def test_http_passes_stream_and_timeout():

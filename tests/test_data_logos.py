@@ -3,6 +3,7 @@
 import io
 import json
 
+import pytest
 import requests
 from PIL import Image, ImageDraw
 
@@ -113,12 +114,15 @@ def test_fetch_store_and_serve(tmp_path):
     assert url == "https://pics.avs.io/al_square/64/64/LX.png"
     assert "X-Access-Token" not in json.dumps(c.session.calls[0][2], default=str)
     assert (tmp_path / "logos" / "LX.png").read_bytes() == data      # raw PNG cached once
-    img = c.logo_for("lx")
+    img = c.logo_for("lx")                                           # processed during store
     assert img.size == (16, 16) and c.logo_for("LX") is img          # memory cache
-    assert c.logo_for("LX", 24).size == (24, 24)
-    # a new instance serves from disk, no network
+    assert c.logo_for("LX", 24) is None                              # other size: worker job
+    assert c.process_one() and c.logo_for("LX", 24).size == (24, 24)
+    # a new instance serves from disk (via a worker load job), no network
     c2 = cache(tmp_path, lambda *a: AssertionError("no network"))
-    assert c2.logo_for("LX") is not None and not c2._pending
+    assert c2.logo_for("LX") is None and list(c2._loads) == [("LX", 16)] and not c2._pending
+    c2.process_one()
+    assert c2.logo_for("LX") is not None and not c2._pending and not c2.session.calls
 
 
 def test_negative_results_and_30_day_retry(tmp_path):
@@ -149,9 +153,11 @@ def test_corrupt_file_ignored_and_refetched(tmp_path):
     (d / "LX.png").write_bytes(b"\x89PNG garbage")
     (d / "U2.none").write_text("{bad")
     c = cache(tmp_path, lambda m, u, kw: PngResp(png_bytes(tile_with_tail())))
-    assert c.logo_for("LX") is None                       # ignored, no exception
+    assert c.logo_for("LX") is None                       # queued load, no exception
+    c.process_one()                                       # load fails: file dropped, refetch
     assert not (d / "LX.png").exists()
-    assert c.logo_for("LX") is None and "LX" in c._pending
+    assert "LX" in c._pending and not c.session.calls
+    assert c.logo_for("LX") is None
     c.want(["U2"])
     assert "U2" in c._pending                             # unreadable marker -> retry
 
@@ -188,6 +194,7 @@ def test_invalid_codes_disabled_and_caps(tmp_path, monkeypatch):
     c3.process_one()
     c3.process_one()
     assert len(list((tmp_path / "x" / "logos").glob("*.png"))) == 1
+    assert c3.logo_for("U2") is not None                  # not on disk, but served from RAM
 
 
 # ---------------------------------------------------------------- tracker glue
@@ -214,7 +221,9 @@ def test_tracker_prefetch_and_logo_for(tmp_path):
     assert list(t.logos._pending) == ["LX"]             # airline from callsign SWR -> LX
     t.logos.process_one()
     f = t.flights()[0]
-    assert t.logo_for(f).size == (16, 16) and t.airline_logo("LX", 20).size == (20, 20)
+    assert t.logo_for(f).size == (16, 16) and t.airline_logo("LX", 20) is None
+    t.logos.process_one()
+    assert t.airline_logo("LX", 20).size == (20, 20)
     assert t.logo_for(Flight(aircraft=f.aircraft, distance_km=1, bearing_deg=0)) is None
     assert "logos" in t.provider_status()
 
@@ -231,3 +240,197 @@ def test_fixture_tracker_placeholders():
     c.widgets.airline_logos = False
     t.update_config(c)
     assert t.airline_logo("LX") is None
+
+
+# ------------------------------------------------------------- review fixes
+
+def raw_png(w, h, extra_chunks=b""):
+    """Minimal valid PNG header for a w x h RGBA image with tiny (wrong) data:
+    claims a huge size without allocating it."""
+    import struct
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + extra_chunks
+            + chunk(b"IDAT", zlib.compress(b"\0" * 16)) + chunk(b"IEND", b""))
+
+
+def apng_bytes():
+    frames = [tile_with_tail(), tile_with_tail().rotate(90)]
+    b = io.BytesIO()
+    frames[0].save(b, "PNG", save_all=True, append_images=frames[1:])
+    return b.getvalue()
+
+
+def test_open_png_safe_rejects_bombs_before_decoding():
+    # these headers come with garbage pixel data: decoding would raise OSError,
+    # so _Rejected proves the size check ran before any decode
+    for w, h in ((513, 512), (2000, 10), (60000, 60000)):
+        with pytest.raises(L._Rejected):
+            L.open_png_safe(raw_png(w, h))
+    with pytest.raises(OSError):
+        L.open_png_safe(raw_png(64, 64))                          # small: decoded, data broken
+    with pytest.raises(L._Rejected):
+        L.open_png_safe(apng_bytes())                             # animated
+    with pytest.raises(Exception):
+        L.open_png_safe(png_bytes(tile_with_tail()).replace(b"PNG", b"GIF", 1))
+    gif = io.BytesIO()
+    tile_with_tail().convert("RGB").save(gif, "GIF")
+    with pytest.raises(Exception):
+        L.open_png_safe(gif.getvalue())                           # PNG only
+    assert L.open_png_safe(png_bytes(tile_with_tail(512))).size == (512, 512)
+    # process_logo refuses oversized / animated images itself (no decode of a lazy image)
+    lazy = Image.open(io.BytesIO(raw_png(4000, 4000)))
+    assert L.process_logo(lazy) is None
+    assert L.process_logo(Image.open(io.BytesIO(apng_bytes()))) is None
+
+
+def test_bomb_download_is_negative_and_cached_bomb_deleted(tmp_path):
+    c = cache(tmp_path, lambda m, u, kw: PngResp(raw_png(30000, 30000)))
+    c.want(["LX"])
+    c.process_one()
+    d = tmp_path / "logos"
+    assert (d / "LX.none").exists() and not (d / "LX.png").exists() and "LX" in c._neg
+    # a bomb already in the cache (e.g. from an older version) is rejected at load time
+    (d / "U2.png").write_bytes(raw_png(30000, 30000))
+    (d / "BA.png").write_bytes(apng_bytes())
+    c2 = cache(tmp_path, lambda *a: AssertionError("no network"))
+    assert c2.logo_for("U2") is None and c2.logo_for("BA") is None
+    while c2.process_one():
+        pass
+    for code in ("U2", "BA"):
+        assert not (d / f"{code}.png").exists() and (d / f"{code}.none").exists()
+        assert c2.logo_for(code) is None and not c2._pending and not c2._loads
+
+
+def test_oversized_body_is_negative(tmp_path):
+    class Big(FakeResponse):
+        def __init__(self):
+            super().__init__(200, None, headers={"Content-Type": "image/png"}, text="")
+
+        def iter_content(self, chunk_size=1):
+            for _ in range(L.MAX_RAW_BYTES // 16384 + 2):
+                yield b"x" * 16384
+
+        def close(self):
+            pass
+    c = cache(tmp_path, lambda *a: Big())
+    c.want(["LX"])
+    c.process_one()
+    assert (tmp_path / "logos" / "LX.none").exists() and c._backoff_until == 0.0 and c.failures == 0
+
+
+def test_cap_keeps_results_in_ram_and_evicts_markers(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(L, "MAX_FILES", 3)
+    clock = Clock()
+    d = tmp_path / "logos"
+    d.mkdir()
+    (d / "AA.png").write_bytes(png_bytes(tile_with_tail()))
+    (d / "Q1.none").write_text(json.dumps({"at": clock() - 40 * 86400}))   # expired
+    (d / "Q2.none").write_text(json.dumps({"at": clock() - 86400}))
+    c = cache(tmp_path, lambda m, u, kw: PngResp(png_bytes(tile_with_tail())), clock)
+    c.want(["LX"])
+    c.process_one()                                    # evicts the expired marker Q1
+    assert (d / "LX.png").exists() and not (d / "Q1.none").exists() and (d / "Q2.none").exists()
+    c.want(["U2"])
+    c.process_one()                                    # evicts the oldest marker Q2 (kept in RAM)
+    assert (d / "U2.png").exists() and not (d / "Q2.none").exists()
+    c.want(["Q2"])
+    assert not c._pending                              # negative still known
+    caplog.set_level("WARNING", logger="flightwall.data.logos")
+    for code in ("B1", "B2", "B3"):                    # full, no markers left: RAM only
+        c.want([code])
+        c.process_one()
+    assert not (d / "B1.png").exists() and set(c._raw) == {"B1", "B2", "B3"}
+    assert sum("cache full" in r.getMessage() for r in caplog.records) == 1   # rate-limited
+    n = len(c.session.calls)
+    c.want(["B1", "B2", "B3"])
+    assert not c._pending and len(c.session.calls) == n   # no re-download loop
+    assert c.logo_for("B1") is not None and c.logo_for("B1", 24) is None
+    c.process_one()
+    assert c.logo_for("B1", 24).size == (24, 24)
+
+
+def test_write_error_keeps_result_in_ram(tmp_path, monkeypatch):
+    c = cache(tmp_path, lambda m, u, kw: PngResp(png_bytes(tile_with_tail()) if "/LX." in u else b"", 200 if "/LX." in u else 404))
+
+    def boom(*a):
+        raise OSError("read-only file system")
+    monkeypatch.setattr(c, "_write_atomic", boom)
+    c.want(["LX", "ZZ"])
+    c.process_one()
+    c.process_one()
+    assert "LX" in c._raw and "ZZ" in c._neg
+    c.want(["LX", "ZZ"])
+    assert not c._pending
+    assert c.logo_for("LX") is not None
+
+
+def test_scan_cleans_tmp_files_and_normalises_names(tmp_path):
+    d = tmp_path / "logos"
+    d.mkdir()
+    good = png_bytes(tile_with_tail())
+    (d / ".LX.png.abc123.tmp").write_bytes(good[:10])
+    (d / "lx.png").write_bytes(good)                   # non-canonical spelling
+    (d / "U2.png").write_bytes(good)
+    (d / "BA.png").write_bytes(b"\0" * (L.MAX_RAW_BYTES + 1))
+    (d / "notes.txt").write_text("keep")
+    c = cache(tmp_path, lambda *a: PngResp(good))
+    names = {f.name for f in d.iterdir()}
+    assert ".LX.png.abc123.tmp" not in names and "BA.png" not in names and "notes.txt" in names
+    assert c._have == {"U2"} and "lx.png" not in names
+    c.logo_for("LX")
+    assert list(c._pending) == ["LX"]                  # refetched under the canonical name
+    c.process_one()
+    assert (d / "LX.png").exists()
+
+
+def test_logo_for_never_decodes(tmp_path, monkeypatch):
+    d = tmp_path / "logos"
+    d.mkdir()
+    (d / "LX.png").write_bytes(png_bytes(tile_with_tail()))
+    c = cache(tmp_path, lambda *a: AssertionError("no network"))
+
+    def no(*a, **k):
+        raise AssertionError("decode/process on the caller thread")
+    monkeypatch.setattr(L, "process_logo", no)
+    monkeypatch.setattr(L, "open_png_safe", no)
+    for _ in range(3):
+        assert c.logo_for("LX") is None
+    assert list(c._loads) == [("LX", 16)]              # one job, not one per call
+    monkeypatch.undo()
+    c.process_one()
+    assert c.logo_for("LX").size == (16, 16)
+
+
+def test_worker_thread_serves_logo(tmp_path):
+    import time as _t
+    d = tmp_path / "logos"
+    d.mkdir()
+    (d / "LX.png").write_bytes(png_bytes(tile_with_tail()))
+    c = L.LogoCache(Config(), d, session=FakeSession(lambda *a: AssertionError("no network")), min_gap_s=0)
+    c.start()
+    try:
+        assert c.logo_for("LX") is None
+        t_end = _t.monotonic() + 5
+        while c.logo_for("LX") is None and _t.monotonic() < t_end:
+            _t.sleep(0.01)
+        assert c.logo_for("LX") is not None
+    finally:
+        c.stop()
+
+
+def test_process_logo_then_draw_prepare_logo():
+    from flightwall.render import draw
+    out = L.process_logo(tile_with_tail(64), 16)
+    lg = draw.prepare_logo(out, 16)
+    assert lg is not None and lg.size == (16, 16)
+    mask = lg.mask.tobytes() if hasattr(lg.mask, "tobytes") else bytes(lg.mask)
+    rgb = lg.rgb.tobytes() if hasattr(lg.rgb, "tobytes") else bytes(lg.rgb)
+    assert set(mask) <= {0, 255} and mask[0] == 0 and 0 < sum(1 for v in mask if v) < 256
+    # opaque pixels keep the capped colours; the light tile background is gone
+    opaque_rgb = [rgb[3 * i:3 * i + 3] for i, v in enumerate(mask) if v]
+    assert max(max(p) for p in opaque_rgb) <= int(255 * L.MAX_LEVEL)
+    assert not any(min(p) >= 235 for p in opaque_rgb)

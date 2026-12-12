@@ -7,9 +7,14 @@ they are NEVER bundled or committed, only downloaded on the device and kept in
 cache_dir()/logos/ (raw PNG per airline, written once; "{IATA}.none" marks a
 negative result, retried after 30 days).
 
-logo_for() never blocks: it returns the processed image from memory/disk or
-None, and queues a background download (at most one request every few
+logo_for() never blocks and never decodes or processes images: it only reads
+the in-RAM result cache and otherwise queues a job for the background worker
+(load + process from disk, or a download: at most one request every few
 seconds, only for airlines the tracker actually sees in range).
+
+Untrusted input: downloaded/cached files are opened as PNG only, and their
+header size/frame count is checked before any pixel data is decoded
+(decompression bombs, animated PNGs are rejected and recorded as "no logo").
 
 Processing for a 128x64 LED panel (process_logo):
   1. remove the flat light background connected to the image border
@@ -40,6 +45,7 @@ import requests
 from PIL import Image, ImageEnhance
 
 from ..config import Config
+from .http import ResponseTooLarge
 from .http import fetch as http_fetch
 from .http import new_session
 
@@ -49,12 +55,47 @@ URL = "https://pics.avs.io/al_square/64/64/{iata}.png"
 NEG_RETRY_S = 30 * 86400
 MAX_FILES = 600              # ~1-3 kB each
 MAX_PENDING = 50
+MAX_LOADS = 64               # queued load/process jobs
 MEM_ITEMS = 96               # processed images kept in RAM
+RAM_RAW_ITEMS = 64           # raw PNGs kept in RAM when they could not be written
 MAX_LEVEL = 0.80             # brightest allowed channel value (fraction of 255)
 WHITE_DIM_LEVEL = 0.55       # level for near-white pixels when they dominate the logo
 MAX_RAW_BYTES = 256 * 1024
+MAX_PIXELS = 512 * 512       # decoded-size limits, checked before decoding
+MAX_SIDE = 1024
+WARN_EVERY_S = 3600.0
 
 _IATA = re.compile(r"^[A-Z0-9]{2}$")
+
+
+class _Rejected(Exception):
+    """Image refused for safety (too large, animated, not a PNG): a negative result."""
+
+
+def _check_header(im: Image.Image) -> None:
+    w, h = im.size
+    if w <= 0 or h <= 0 or w * h > MAX_PIXELS or max(w, h) > MAX_SIDE:
+        raise _Rejected(f"image too large ({w}x{h})")
+    if getattr(im, "is_animated", False) or getattr(im, "n_frames", 1) > 1:
+        raise _Rejected("animated image")
+
+
+def open_png_safe(src: bytes | Path) -> Image.Image:
+    """Decode a PNG from bytes or a file with size/frame checks BEFORE decoding.
+
+    Raises _Rejected for unsafe images, other exceptions for corrupt data.
+    Pillow's MAX_IMAGE_PIXELS is process-global, so it is left alone; the
+    explicit header check here is much stricter and only affects this module.
+    """
+    fp = io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src
+    try:
+        im = Image.open(fp, formats=["PNG"])
+    except Image.DecompressionBombError as e:
+        raise _Rejected(str(e)) from None
+    with im:
+        _check_header(im)
+        im.load()
+        return im.convert("RGBA")
 
 
 # ------------------------------------------------------------------ processing
@@ -112,7 +153,12 @@ def _remove_border_background(img: Image.Image, tol: int = 40) -> Image.Image:
 
 
 def process_logo(src: Image.Image, size: int = 16, max_level: float = MAX_LEVEL) -> Image.Image | None:
-    """Raw logo -> crisp, power-capped RGBA image of size x size; None if empty."""
+    """Raw logo -> crisp, power-capped RGBA image of size x size; None if empty
+    or unsafe (oversized / animated; checked before any further decoding)."""
+    try:
+        _check_header(src)
+    except _Rejected:
+        return None
     img = src.convert("RGBA")
     if max(img.size) > 256:
         img.thumbnail((256, 256), Image.LANCZOS)
@@ -177,6 +223,13 @@ def placeholder_logo(code: str, size: int = 16) -> Image.Image:
 # ----------------------------------------------------------------------- cache
 
 class LogoCache:
+    """Disk + RAM cache of airline logos with one background worker.
+
+    Worker jobs: "load" (decode + process a cached PNG for one size; no
+    network) and "download" (one request, paced by min_gap_s). logo_for()
+    only touches dictionaries under the lock.
+    """
+
     def __init__(self, config: Config | None = None, logo_dir: Path | None = None,
                  session: requests.Session | None = None, min_gap_s: float = 4.0,
                  clock: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic):
@@ -190,13 +243,17 @@ class LogoCache:
         self._cv = threading.Condition(self._lock)
         self._mem: OrderedDict[tuple[str, int], Image.Image | None] = OrderedDict()
         self._have: set[str] = set()          # raw PNG on disk
-        self._neg: dict[str, float] = {}      # code -> wall time of negative result
-        self._pending: OrderedDict[str, None] = OrderedDict()
+        self._raw: OrderedDict[str, bytes] = OrderedDict()  # raw PNG kept in RAM (disk full/unwritable)
+        self._neg: dict[str, float] = {}      # code -> wall time of negative result (RAM, authoritative)
+        self._neg_disk: set[str] = set()      # codes with a .none marker file
+        self._pending: OrderedDict[str, None] = OrderedDict()            # downloads
+        self._loads: OrderedDict[tuple[str, int], None] = OrderedDict()  # load/process jobs
         self._thread: threading.Thread | None = None
         self._stop = False
         self._backoff_until = 0.0
         self._errors_in_row = 0
         self._last_request = -1e18
+        self._last_warn = -1e18
         self.calls = 0
         self.failures = 0
         self.last_success: float | None = None
@@ -211,24 +268,52 @@ class LogoCache:
         return self.config is None or bool(getattr(self.config.widgets, "airline_logos", True))
 
     # disk index ----------------------------------------------------------------
+    def _png(self, code: str) -> Path:
+        return self.dir / f"{code}.png"
+
+    def _none(self, code: str) -> Path:
+        return self.dir / f"{code}.none"
+
     def _scan(self) -> None:
+        """Index the cache dir. File names are canonical "{IATA}.png"/"{IATA}.none"
+        (upper case); anything else that looks like ours (temp files left by a
+        power loss, other spellings, oversized files) is deleted."""
         if not self.dir:
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            for f in self.dir.iterdir():
-                code = f.stem.upper()
-                if not _IATA.match(code):
+            files = list(self.dir.iterdir())
+        except OSError as e:
+            log.warning("logo cache dir %s unusable: %s", self.dir, e)
+            return
+        for f in files:
+            name = f.name
+            try:
+                if name.startswith(".") and name.endswith(".tmp"):
+                    f.unlink()                      # interrupted _write_atomic
                     continue
-                if f.suffix == ".png":
+                stem, suffix = f.stem, f.suffix
+                if suffix.lower() not in (".png", ".none") or not _IATA.match(stem.upper()):
+                    continue                        # not ours: leave alone
+                if stem != stem.upper() or suffix != suffix.lower():
+                    f.unlink()                      # non-canonical spelling: refetch if needed
+                    continue
+                code = stem
+                if suffix == ".png":
+                    if f.stat().st_size > MAX_RAW_BYTES:
+                        f.unlink()
+                        continue
                     self._have.add(code)
-                elif f.suffix == ".none":
+                else:
+                    self._neg_disk.add(code)
                     try:
                         self._neg[code] = float(json.loads(f.read_text(encoding="utf-8"))["at"])
                     except Exception:
                         self._neg[code] = 0.0  # unreadable marker: retry
-        except OSError as e:
-            log.warning("logo cache dir %s unusable: %s", self.dir, e)
+            except OSError as e:
+                log.warning("logo cache: cannot handle %s: %s", name, e)
+        for code in self._have & set(self._neg):   # both present: the logo wins
+            self._neg.pop(code, None)
 
     def _write_atomic(self, path: Path, data: bytes) -> None:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
@@ -246,7 +331,20 @@ class LogoCache:
             raise
 
     def _file_count(self) -> int:
-        return len(self._have) + len(self._neg)
+        return len(self._have) + len(self._neg_disk)
+
+    def _warn(self, msg: str, *args) -> None:
+        """Rate-limited warning (disk full / unwritable must not flood the log)."""
+        now = self.mono()
+        if now - self._last_warn >= WARN_EVERY_S:
+            self._last_warn = now
+            log.warning(msg, *args)
+        else:
+            log.debug(msg, *args)
+
+    def _neg_fresh(self, code: str, now: float) -> bool:
+        at = self._neg.get(code)
+        return at is not None and 0 <= now - at < NEG_RETRY_S   # future stamp: retry
 
     # public ----------------------------------------------------------------------
     def want(self, codes) -> None:
@@ -257,70 +355,46 @@ class LogoCache:
         with self._cv:
             for c in codes:
                 c = (c or "").strip().upper()
-                if not _IATA.match(c) or c in self._have or c in self._pending:
+                if (not _IATA.match(c) or c in self._have or c in self._raw
+                        or c in self._pending or self._neg_fresh(c, now)):
                     continue
-                neg = self._neg.get(c)
-                if neg is not None and 0 <= now - neg < NEG_RETRY_S:
-                    continue  # (a negative stamped in the future also retries)
                 if len(self._pending) < MAX_PENDING:
                     self._pending[c] = None
                     self._cv.notify()
 
     def logo_for(self, iata: str | None, size: int = 16) -> Image.Image | None:
-        """Processed RGBA logo (size x size) or None; never blocks on the network.
+        """Processed RGBA logo (size x size) or None; never blocks, never decodes.
 
-        The returned image is shared: callers must not modify it (copy first).
+        A miss queues a background job (load from disk or download); the logo
+        appears on a later call. The returned image is shared: do not modify it.
         """
         try:
             if not self.enabled():
                 return None
             code = (iata or "").strip().upper()
-            if not _IATA.match(code):
+            if not _IATA.match(code) or not (1 <= int(size) <= 256):
                 return None
-            key = (code, size)
-            with self._lock:
+            key = (code, int(size))
+            with self._cv:
                 if key in self._mem:
                     self._mem.move_to_end(key)
                     return self._mem[key]
-                have = code in self._have
-            if not have:
-                self.want([code])
-                return None
-            img = self._load(code, size)
-            if img is None and code not in self._have:   # file was corrupt: fetch again
-                self.want([code])
-                return None
-            with self._lock:
-                self._mem[key] = img
-                while len(self._mem) > MEM_ITEMS:
-                    self._mem.popitem(last=False)
-            return img
+                if code in self._have or code in self._raw:
+                    if key not in self._loads and len(self._loads) < MAX_LOADS:
+                        self._loads[key] = None
+                        self._cv.notify()
+                    return None
+            self.want([code])
+            return None
         except Exception:
             log.exception("logo_for failed")
-            return None
-
-    def _load(self, code: str, size: int) -> Image.Image | None:
-        path = self.dir / f"{code}.png"
-        try:
-            with Image.open(path) as im:
-                im.load()
-                return process_logo(im, size)
-        except Exception as e:
-            # corrupt/missing file: forget it, it will be fetched again once
-            log.warning("ignoring unreadable logo %s: %s", path.name, e)
-            with self._lock:
-                self._have.discard(code)
-            try:
-                path.unlink()
-            except OSError:
-                pass
             return None
 
     def status(self) -> dict:
         return {"last_success": self.last_success, "last_error": self.last_error,
                 "last_error_at": self.last_error_at, "calls": self.calls, "failures": self.failures,
                 "enabled": self.enabled(), "pending": len(self._pending), "cached": len(self._have),
-                "unknown": len(self._neg)}
+                "ram_only": len(self._raw), "unknown": len(self._neg)}
 
     # worker ------------------------------------------------------------------------
     def start(self) -> None:
@@ -342,19 +416,83 @@ class LogoCache:
             with self._cv:
                 if self._stop:
                     return
-                if not self._pending or self.mono() < self._backoff_until:
-                    wait = 60.0 if not self._pending else max(0.1, self._backoff_until - self.mono())
-                    self._cv.wait(timeout=min(wait, 60.0))
-                    continue
-            gap = self.min_gap_s - (self.mono() - self._last_request)
-            if gap > 0:
-                time.sleep(gap)
+                if not self._loads:
+                    now = self.mono()
+                    if not self._pending:
+                        wait = 60.0
+                    else:
+                        wait = max(self._backoff_until - now, self.min_gap_s - (now - self._last_request))
+                    if wait > 0:
+                        self._cv.wait(timeout=min(max(wait, 0.05), 60.0))
+                        continue
             try:
                 self.process_one()
             except Exception:
                 log.exception("logo worker error")
 
     def process_one(self) -> bool:
+        """Run one job: a queued load first (cheap, local), else one download."""
+        if self.process_load():
+            return True
+        return self.process_download()
+
+    def _put_mem(self, key: tuple[str, int], img: Image.Image | None) -> None:
+        """Caller holds the lock."""
+        self._mem[key] = img
+        self._mem.move_to_end(key)
+        while len(self._mem) > MEM_ITEMS:
+            self._mem.popitem(last=False)
+
+    def process_load(self) -> bool:
+        with self._cv:
+            if not self._loads:
+                return False
+            key, _ = self._loads.popitem(last=False)
+            code, size = key
+            raw = self._raw.get(code)
+            on_disk = code in self._have
+        if raw is None and not on_disk:
+            return True
+        path = self._png(code) if self.dir else None
+        try:
+            if raw is None:
+                if path.stat().st_size > MAX_RAW_BYTES:
+                    raise _Rejected("file too large")
+                img = process_logo(open_png_safe(path), size)
+            else:
+                img = process_logo(open_png_safe(raw), size)
+        except _Rejected as e:
+            log.warning("rejecting cached logo %s: %s", code, e)
+            self._forget(code, negative=True)
+            return True
+        except Exception as e:
+            # corrupt/missing file: forget it, it will be fetched again
+            log.warning("ignoring unreadable logo %s: %s", code, e)
+            self._forget(code, negative=False)
+            self.want([code])
+            return True
+        with self._cv:
+            if code in self._have or code in self._raw:   # not invalidated meanwhile
+                self._put_mem(key, img)
+        return True
+
+    def _forget(self, code: str, negative: bool) -> None:
+        with self._lock:
+            self._have.discard(code)
+            self._raw.pop(code, None)
+            for k in [k for k in self._mem if k[0] == code]:
+                del self._mem[k]
+            if negative:
+                self._neg[code] = self.clock()
+        if self.dir:
+            try:
+                self._png(code).unlink(missing_ok=True)
+            except OSError as e:
+                self._warn("could not delete logo %s: %s", code, e)
+        if negative:
+            self._persist_negative(code)
+
+    def process_download(self) -> bool:
         with self._cv:
             if not self._pending:
                 return False
@@ -382,46 +520,95 @@ class LogoCache:
         return True
 
     def _store(self, code: str, data: bytes | None) -> None:
-        """Persist the raw PNG (or a negative marker) once; in RAM only if over the cap."""
+        """Validate and persist the raw PNG (or a negative marker). Whatever
+        cannot be written stays in RAM, so it is never downloaded again while
+        the process runs."""
+        img = None
         if data is not None:
             try:
-                with Image.open(io.BytesIO(data)) as im:
-                    im.load()
-                    ok = process_logo(im) is not None
-            except Exception:
-                ok = False
-            if not ok:
+                img = process_logo(open_png_safe(data), 16)
+            except Exception as e:     # _Rejected or corrupt: "no logo"
+                log.info("logo %s rejected: %s", code, e)
+            if img is None:
                 data = None
         with self._lock:
             for k in [k for k in self._mem if k[0] == code]:
                 del self._mem[k]
+            self._raw.pop(code, None)
             if data is not None:
                 self._neg.pop(code, None)
+                self._put_mem((code, 16), img)   # processed already: serve it right away
             else:
                 self._neg[code] = self.clock()
+        if data is not None:
+            self._persist_png(code, data)
+        else:
+            self._persist_negative(code)
+
+    def _make_room(self, positive: bool) -> bool:
+        """Free a slot under MAX_FILES by deleting .none markers: expired ones
+        first (they are retried anyway), for a logo also the oldest ones (the
+        negative stays known in RAM). False if the cache stays full."""
+        now = self.clock()
+        while True:
+            with self._lock:
+                if self._file_count() < MAX_FILES:
+                    return True
+                cands = sorted(self._neg_disk, key=lambda c: self._neg.get(c, 0.0))
+                expired = [c for c in cands if not self._neg_fresh(c, now)]
+                victims = expired or (cands if positive else [])
+                if not victims:
+                    return False
+                victim = victims[0]
+                self._neg_disk.discard(victim)
+                if victim in expired:
+                    self._neg.pop(victim, None)
+            self._none(victim).unlink(missing_ok=True)
+
+    def _persist_png(self, code: str, data: bytes) -> None:
+        stored = False
+        if self.dir:
+            try:
+                if code in self._neg_disk:
+                    self._none(code).unlink(missing_ok=True)
+                    with self._lock:
+                        self._neg_disk.discard(code)
+                if self._make_room(positive=True):
+                    self._write_atomic(self._png(code), data)
+                    with self._lock:
+                        self._have.add(code)
+                    stored = True
+                else:
+                    self._warn("logo cache full (%d files); keeping %s in RAM only", MAX_FILES, code)
+            except OSError as e:
+                self._warn("could not store logo %s: %s (kept in RAM)", code, e)
+        if not stored:
+            with self._lock:
+                self._raw[code] = data
+                self._raw.move_to_end(code)
+                while len(self._raw) > RAM_RAW_ITEMS:
+                    self._raw.popitem(last=False)
+
+    def _persist_negative(self, code: str) -> None:
         if not self.dir:
             return
         try:
-            if self._file_count() >= MAX_FILES:
-                # Size cap reached: nothing more is written. Negatives stay in RAM;
-                # a positive is not served (logo_for reads from disk) until space frees.
-                log.info("logo cache full (%d files); %s not stored", self._file_count(), code)
+            if code not in self._neg_disk and not self._make_room(positive=False):
+                self._warn("logo cache full (%d files); negative for %s kept in RAM only", MAX_FILES, code)
                 return
-            if data is not None:
-                self._write_atomic(self.dir / f"{code}.png", data)
-                (self.dir / f"{code}.none").unlink(missing_ok=True)
-                with self._lock:
-                    self._have.add(code)
-            else:
-                self._write_atomic(self.dir / f"{code}.none",
-                                   json.dumps({"at": self.clock()}).encode())
+            self._write_atomic(self._none(code), json.dumps({"at": self.clock()}).encode())
+            with self._lock:
+                self._neg_disk.add(code)
         except OSError as e:
-            log.warning("could not store logo %s: %s", code, e)
+            self._warn("could not store logo marker %s: %s", code, e)
 
     def _download(self, code: str) -> bytes | None:
-        """Raw PNG bytes, None for "no logo" (4xx / not an image), _Transient otherwise."""
+        """Raw PNG bytes, None for "no logo" (4xx / not an image / too large),
+        _Transient otherwise."""
         try:
             r = http_fetch(self.session, "GET", URL.format(iata=code), max_bytes=MAX_RAW_BYTES)
+        except ResponseTooLarge:
+            return None
         except requests.RequestException as e:
             raise _Transient(type(e).__name__) from None
         if r.status_code == 429 or r.status_code >= 500:
@@ -430,7 +617,7 @@ class LogoCache:
             return None
         ctype = (r.headers.get("Content-Type") or "").lower()
         data = r.content
-        if not data or ("image" not in ctype and not data.startswith(b"\x89PNG")):
+        if not data or len(data) > MAX_RAW_BYTES or ("image" not in ctype and not data.startswith(b"\x89PNG")):
             return None
         return data
 

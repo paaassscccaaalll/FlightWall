@@ -22,6 +22,10 @@ MAX_BODY_BYTES = 4 * 1024 * 1024
 SENSITIVE_HEADERS = {"authorization", "x-access-token", "x-api-key"}
 
 
+class ResponseTooLarge(requests.RequestException):
+    """The body exceeded max_bytes (a property of the resource, not a network hiccup)."""
+
+
 def new_session() -> requests.Session:
     s = requests.Session()
     s.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
@@ -32,7 +36,8 @@ def fetch(session, method: str, url: str, deadline_s: float = DEADLINE_S,
           max_bytes: int = MAX_BODY_BYTES, **kw) -> requests.Response:
     """GET/POST with an overall deadline. Returns the response with its body
     already read (r.json()/r.text work). Raises requests.Timeout when the
-    deadline passes and requests.RequestException for other network errors."""
+    deadline passes, ResponseTooLarge (a RequestException) when the body
+    exceeds max_bytes and requests.RequestException for other network errors."""
     t_end = time.monotonic() + deadline_s
     kw.setdefault("timeout", TIMEOUT)
     if any(k.lower() in SENSITIVE_HEADERS for k in (kw.get("headers") or {})):
@@ -51,7 +56,7 @@ def fetch(session, method: str, url: str, deadline_s: float = DEADLINE_S,
                 chunks.append(chunk)
                 size += len(chunk)
             if size > max_bytes:
-                raise requests.RequestException(f"response larger than {max_bytes} bytes")
+                raise ResponseTooLarge(f"response larger than {max_bytes} bytes")
             if time.monotonic() > t_end:
                 raise requests.Timeout(f"no complete response within {deadline_s:.0f} s")
     finally:
