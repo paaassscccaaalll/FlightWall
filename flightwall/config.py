@@ -28,7 +28,7 @@ BRIGHTNESS_HARD_MAX = 70  # power budget: 4 A shared by panel and Pi
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 # Display modes the rotation can contain (ids used in config + renderer registry).
-ALL_MODES = ["overhead", "board", "stats", "destination"]
+ALL_MODES = ["overhead", "board", "stats", "destination", "fares"]
 
 
 class _M(BaseModel):
@@ -123,6 +123,9 @@ class Widgets(_M):
     idle_weather: bool = True
     stats: bool = True
     board: bool = True
+    # "Cheapest seat on this route" (Travelpayouts, needs api_keys["travelpayouts"]; else QR link only)
+    fare_finder: bool = True
+    fare_currency: Literal["CHF", "EUR", "USD", "GBP"] = "CHF"
 
 
 class OpenSky(_M):
@@ -141,23 +144,40 @@ class Data(_M):
     api_keys: dict[str, str] = Field(default_factory=dict)
 
 
+# Values accepted by hzeller/rpi-rgb-led-matrix (lib/hardware-mapping.c, lib/options-initialize.cc,
+# lib/multiplex-mappers.cc, lib/framebuffer.cc). Anything else makes the C++ library abort(),
+# which would crash-loop the renderer with a dark panel, so the schema rejects it up front.
+HardwareMappingName = Literal["regular", "adafruit-hat", "adafruit-hat-pwm", "regular-pi1", "classic",
+                              "classic-pi1", "compute-module"]
+PanelType = Literal["", "FM6126A", "FM6127"]
+RgbSequence = Literal["RGB", "RBG", "GRB", "GBR", "BRG", "BGR"]
+
+
 class Matrix(_M):
     backend: Literal["auto", "hardware", "emulator"] = "auto"
-    rows: int = 64
-    cols: int = 128
-    chain_length: int = 1
-    parallel: int = 1
-    hardware_mapping: str = "adafruit-hat"  # "adafruit-hat-pwm" with the GPIO4-18 jumper
+    rows: int = Field(64, ge=8, le=64)
+    cols: int = Field(128, ge=16, le=256)
+    chain_length: int = Field(1, ge=1, le=8)
+    parallel: int = Field(1, ge=1, le=3)
+    hardware_mapping: HardwareMappingName = "adafruit-hat"  # "adafruit-hat-pwm" with the GPIO4-18 jumper
     gpio_slowdown: int = Field(2, ge=0, le=5)
     pwm_bits: int = Field(7, ge=1, le=11)
     pwm_lsb_nanoseconds: int = Field(130, ge=50, le=3000)
+    pwm_dither_bits: int = Field(0, ge=0, le=2)
     limit_refresh_rate_hz: int = Field(0, ge=0, le=500)
-    panel_type: str = ""   # leave empty unless the panel needs e.g. FM6126A init
-    multiplexing: int = 0
-    row_address_type: int = 0
-    scan_mode: int = 0
+    panel_type: PanelType = ""   # leave empty unless the panel needs FM6126A/FM6127 init
+    multiplexing: int = Field(0, ge=0, le=24)       # 0 = direct; upstream mux mappers 1..24
+    row_address_type: int = Field(0, ge=0, le=5)
+    scan_mode: int = Field(0, ge=0, le=1)           # 0 progressive, 1 interlaced
+    led_rgb_sequence: RgbSequence = "RGB"           # fix swapped colours
+    disable_hardware_pulsing: bool = False
     show_refresh_rate: bool = False
     fps: int = Field(30, ge=5, le=60)  # renderer frame rate
+
+    @field_validator("panel_type", "led_rgb_sequence", mode="before")
+    @classmethod
+    def _upper(cls, v):
+        return v.strip().upper() if isinstance(v, str) else v
 
 
 class Network(_M):
@@ -255,14 +275,86 @@ def load_config(path: Path | None = None) -> Config:
     if not path.exists():
         return apply_secrets(Config())
     try:
-        return apply_secrets(Config.model_validate(json.loads(path.read_text(encoding="utf-8"))))
-    except (ValueError, ValidationError) as e:
-        log.error("config %s invalid (%s); using defaults, keeping a backup", path, e)
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:  # unreadable (permissions, I/O error, vanished): keep running on defaults
+        log.error("config %s unreadable (%s); using defaults", path, e)
+        return apply_secrets(Config())
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ValueError("config root is not an object")
+    except ValueError as e:
+        log.error("config %s unreadable as JSON (%s); using defaults", path, e)
+        _backup_bad(path, text)
+        return apply_secrets(Config())
+    try:
+        return apply_secrets(Config.model_validate(data))
+    except ValidationError as e:
+        # Keep everything that is valid; reset only the offending fields to their
+        # defaults. One bad value (e.g. after a schema change in an update) must not
+        # wipe the home location and all other settings.
+        log.error("config %s has invalid fields, resetting only those: %s", path, e)
+        _backup_bad(path, text)
+        return apply_secrets(_salvage(data))
+
+
+def _backup_bad(path: Path, text: str) -> None:
+    """Keep one copy per distinct bad file (both processes load the config often)."""
+    import hashlib
+    bak = path.with_name(f"{path.stem}.bad-{hashlib.sha256(text.encode()).hexdigest()[:8]}.json")
+    if not bak.exists():
         try:
-            os.replace(path, path.with_suffix(f".bad-{int(time.time())}.json"))
+            atomic_write_text(bak, text)
         except OSError:
             pass
-        return apply_secrets(Config())
+
+
+def _salvage(data: dict) -> Config:
+    """Drop the fields pydantic rejects (deepest key of each error) until it validates."""
+    import copy
+    data = copy.deepcopy(data)
+    for _ in range(100):
+        try:
+            return Config.model_validate(data)
+        except ValidationError as e:
+            changed = False
+            for err in e.errors():
+                loc = [p for p in err["loc"]]
+                # stop at the first list index: drop the whole list field
+                for i, p in enumerate(loc):
+                    if isinstance(p, int):
+                        loc = loc[:i]
+                        break
+                node = data
+                for p in loc[:-1]:
+                    node = node.get(p) if isinstance(node, dict) else None
+                    if node is None:
+                        break
+                target = node.get(loc[-1]) if isinstance(node, dict) and loc else None
+                if isinstance(target, dict) and err["type"] not in ("dict_type", "model_type"):
+                    # model-level (cross-field) error, e.g. alt_min > alt_max: drop the
+                    # single field whose removal fixes it, not the whole section
+                    model = Config
+                    for p in loc:
+                        model = model.model_fields[p].annotation
+                    for k in list(target):
+                        trial = {kk: vv for kk, vv in target.items() if kk != k}
+                        try:
+                            model.model_validate(trial)
+                        except (ValidationError, AttributeError, TypeError):
+                            continue
+                        del target[k]
+                        changed = True
+                        break
+                    else:
+                        del node[loc[-1]]
+                        changed = True
+                elif isinstance(node, dict) and loc and loc[-1] in node:
+                    del node[loc[-1]]
+                    changed = True
+            if not changed:
+                break
+    return Config()
 
 
 def save_config(cfg: Config, path: Path | None = None) -> None:

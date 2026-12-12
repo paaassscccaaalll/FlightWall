@@ -64,3 +64,26 @@ def test_watcher_notices_secrets_change(dirs):
     os.utime(f, (time.time() + 5, time.time() + 5))
     new = w.poll()
     assert new is not None and new.data.api_keys["travelpayouts"] == "new"
+
+
+# ---- salvage of partially invalid config files (lives here: both are load_config behaviour)
+
+def test_invalid_field_keeps_rest_of_config(dirs):
+    good = cfgmod.Config()
+    good.location.lat, good.location.lon, good.display.brightness = 46.0, 7.0, 40
+    d = good.model_dump()
+    d["matrix"]["hardware_mapping"] = "adafruit_hat"   # typo -> invalid
+    d["display"]["modes"] = ["overhead", "nonsense"]    # invalid list
+    (dirs / "config.json").write_text(json.dumps(d))
+    c = cfgmod.load_config()
+    assert (c.location.lat, c.location.lon, c.display.brightness) == (46.0, 7.0, 40)
+    assert c.matrix.hardware_mapping == "adafruit-hat"
+    assert c.display.modes == cfgmod.Config().display.modes
+    assert len(list(dirs.glob("config.bad-*.json"))) == 1
+    cfgmod.load_config()  # loading again must not pile up backups
+    assert len(list(dirs.glob("config.bad-*.json"))) == 1
+
+
+def test_garbage_config_falls_back_to_defaults(dirs):
+    (dirs / "config.json").write_text("{nope")
+    assert cfgmod.load_config().location == cfgmod.Config().location

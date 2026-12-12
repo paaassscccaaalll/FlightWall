@@ -4,7 +4,10 @@ After=local-fs.target
 StartLimitIntervalSec=0
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
+# renderer pings every 5 s; a frozen frame loop is restarted after 30 s
+WatchdogSec=30
 # root: the matrix library needs direct GPIO/realtime access
 User=root
 EnvironmentFile=/etc/default/flightwall
