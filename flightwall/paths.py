@@ -40,3 +40,16 @@ def run_dir() -> Path:
 
 def config_file() -> Path:
     return config_dir() / "config.json"
+
+
+def secrets_file() -> Path:
+    """Optional JSON file with API keys/tokens (see secrets.example.json). Never committed.
+
+    FLIGHTWALL_SECRETS_FILE if set; on the Pi <config_dir>/secrets.json;
+    in development (no FLIGHTWALL_CONFIG_DIR) <repo>/secrets.json, gitignored.
+    """
+    if os.environ.get("FLIGHTWALL_SECRETS_FILE"):
+        return Path(os.environ["FLIGHTWALL_SECRETS_FILE"])
+    if os.environ.get("FLIGHTWALL_CONFIG_DIR"):
+        return config_dir() / "secrets.json"
+    return REPO_ROOT / "secrets.json"

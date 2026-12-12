@@ -212,25 +212,70 @@ def atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
+def load_secrets() -> dict:
+    """Secrets file content: {"api_keys": {name: key}, "opensky": {"client_id", "client_secret"}}.
+    Missing or broken file -> {} (never crash)."""
+    try:
+        d = json.loads(paths.secrets_file().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _secret_api_keys(sec: dict) -> dict[str, str]:
+    keys = sec.get("api_keys")
+    if not isinstance(keys, dict):
+        return {}
+    return {str(k): str(v) for k, v in keys.items() if isinstance(v, str) and v.strip()}
+
+
+def _secret_opensky(sec: dict) -> dict[str, str]:
+    o = sec.get("opensky")
+    if not isinstance(o, dict):
+        return {}
+    return {k: str(o[k]) for k in ("client_id", "client_secret") if isinstance(o.get(k), str) and o[k].strip()}
+
+
+def apply_secrets(cfg: Config) -> Config:
+    """Fill in keys from the secrets file. Values set in the config itself (via the
+    web UI) take precedence; secrets-file values are never written to config.json."""
+    sec = load_secrets()
+    for k, v in _secret_api_keys(sec).items():
+        if not cfg.data.api_keys.get(k):
+            cfg.data.api_keys = {**cfg.data.api_keys, k: v}
+    for k, v in _secret_opensky(sec).items():
+        if not getattr(cfg.data.opensky, k):
+            setattr(cfg.data.opensky, k, v)
+    return cfg
+
+
 def load_config(path: Path | None = None) -> Config:
-    """Load config; on a missing or corrupt file fall back to defaults (never crash)."""
+    """Load config (+ secrets file); on a missing or corrupt file fall back to defaults (never crash)."""
     path = path or paths.config_file()
     if not path.exists():
-        return Config()
+        return apply_secrets(Config())
     try:
-        return Config.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        return apply_secrets(Config.model_validate(json.loads(path.read_text(encoding="utf-8"))))
     except (ValueError, ValidationError) as e:
         log.error("config %s invalid (%s); using defaults, keeping a backup", path, e)
         try:
             os.replace(path, path.with_suffix(f".bad-{int(time.time())}.json"))
         except OSError:
             pass
-        return Config()
+        return apply_secrets(Config())
 
 
 def save_config(cfg: Config, path: Path | None = None) -> None:
     path = path or paths.config_file()
-    atomic_write_text(path, cfg.model_dump_json(indent=2))
+    d = cfg.model_dump()
+    # don't copy values that came from the secrets file into config.json
+    sec = load_secrets()
+    sk = _secret_api_keys(sec)
+    d["data"]["api_keys"] = {k: v for k, v in d["data"]["api_keys"].items() if sk.get(k) != v}
+    for k, v in _secret_opensky(sec).items():
+        if d["data"]["opensky"][k] == v:
+            d["data"]["opensky"][k] = ""
+    atomic_write_text(path, json.dumps(d, indent=2))
 
 
 class ConfigWatcher:
@@ -241,11 +286,14 @@ class ConfigWatcher:
         self._mtime = self._stat()
         self.config = load_config(self.path)
 
-    def _stat(self) -> float:
-        try:
-            return self.path.stat().st_mtime
-        except OSError:
-            return 0.0
+    def _stat(self) -> tuple[float, float]:
+        out = []
+        for p in (self.path, paths.secrets_file()):
+            try:
+                out.append(p.stat().st_mtime)
+            except OSError:
+                out.append(0.0)
+        return tuple(out)
 
     def poll(self) -> Config | None:
         """Return the new Config if the file changed since last call, else None."""

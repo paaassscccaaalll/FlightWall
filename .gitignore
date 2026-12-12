@@ -14,3 +14,4 @@ hotspot_password
 *.secret
 CLAUDE.md
 plan.md
+secrets.json
