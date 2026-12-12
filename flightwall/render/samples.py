@@ -8,6 +8,7 @@ tested on its own.
 from __future__ import annotations
 
 import time
+import zlib
 
 from ..models import Aircraft, AircraftInfo, Airline, Airport, Flight, Route
 
@@ -142,6 +143,20 @@ def sample_fare(price: float = 73.0, currency: str = "CHF", **kw):
                 found_at=time.time() - 3600)
     base.update(kw)
     return Fare(**base)
+
+
+def many_flights(n: int = 50, radius_km: float = 15.0) -> list[Flight]:
+    """n synthetic flights spread around home (deterministic), sorted by distance."""
+    out = []
+    for i in range(n):
+        f = swiss() if i % 3 == 0 else (lufthansa_climb() if i % 3 == 1 else long_haul())
+        f.aircraft.hex = f"{0x500000 + i:06x}"
+        h = zlib.crc32(f"flight-{i}".encode())
+        f.bearing_deg = (h % 3600) / 10.0
+        f.distance_km = radius_km * (0.05 + 0.95 * ((h >> 12) % 1000) / 1000.0)
+        f.aircraft.track_deg = (i * 53) % 360
+        out.append(f)
+    return sorted(out, key=lambda f: f.distance_km)
 
 
 def all_samples() -> list[Flight]:

@@ -129,6 +129,9 @@ class Scheduler:
         cfg = ctx.config
         modes = [m for m in cfg.display.modes if m in self.screens and self.screens[m].enabled(ctx)]
         if not ctx.flights:
+            empty_ok = [m for m in modes if self.screens[m].can_show_empty and self.screens[m].wants_display(ctx)]
+            if empty_ok:
+                return empty_ok
             out = ["idle"]
             if "stats" in modes and self.screens["stats"].wants_display(ctx):
                 out.append("stats")

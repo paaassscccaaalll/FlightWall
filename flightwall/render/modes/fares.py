@@ -6,7 +6,7 @@ tracker.fare_for()/fare_search_url()). Prices are the cheapest tickets found in
 searches during the last ~48 h, not live quotes; the screen says so.
 
     +--------------------------------------------------------------+
-    | CHEAPEST SEAT                                    LX 318 NOW  |
+    | CHEAPEST SEAT                              ROUTE OF LX318   |
     | ZRH --> LHR                                                  |
     |              CHF  73                                         |
     |        BA 717 · 14 JAN · NONSTOP                             |
@@ -15,6 +15,8 @@ searches during the last ~48 h, not live quotes; the screen says so.
 """
 
 from __future__ import annotations
+
+from datetime import date
 
 from PIL import Image
 
@@ -37,7 +39,7 @@ def pick(ctx) -> tuple[Flight, object, str | None] | None:
         if not entry:
             continue
         fare, url = entry
-        if fare is not None and _price(fare) is not None:
+        if fare is not None and _price(fare) is not None and not _departed(fare, ctx):
             return f, fare, url
         if url and with_url is None:
             with_url = (f, None, url)
@@ -54,14 +56,32 @@ def _price(fare) -> int | None:
     return int(round(p))
 
 
-def fare_date(fare) -> str:
-    d = getattr(fare, "departure_at", None) or ""
+def departure_day(fare) -> date | None:
+    """Departure date from the ISO departure_at string; None if missing or malformed."""
+    d = getattr(fare, "departure_at", None)
+    if not isinstance(d, str) or len(d) < 10:
+        return None
     try:
-        m = int(d[5:7])
-        day = int(d[8:10])
-        return f"{day} {MONTHS[m - 1]}"
-    except (ValueError, IndexError):
-        return ""
+        return date.fromisoformat(d[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _departed(fare, ctx) -> bool:
+    """A fare whose flight already left is useless: show the search QR instead.
+    Only judged with a trusted clock (no NTP yet -> keep it)."""
+    day = departure_day(fare)
+    if day is None or not getattr(ctx, "clock_ok", True):
+        return False
+    try:
+        return day < ctx.now.date()
+    except (AttributeError, TypeError):
+        return False
+
+
+def fare_date(fare) -> str:
+    day = departure_day(fare)
+    return f"{day.day} {MONTHS[day.month - 1]}" if day else ""
 
 
 def fare_stops(fare) -> str:
@@ -84,16 +104,22 @@ def fare_flight(fare) -> str:
 
 
 def detail_line(fare, fonts_: list, width: int) -> tuple[str, object]:
-    """('BA 717 · 14 JAN · NONSTOP', font): the largest font that fits everything,
-    else parts are dropped from the left (flight number first)."""
-    parts = [p for p in (fare_flight(fare), fare_date(fare), fare_stops(fare)) if p]
-    while parts:
-        s = " · ".join(parts)
+    """('BA 717 · 14 JAN · NONSTOP', font): the largest font that fits everything.
+    The fare's own flight ('BA 717') is always kept - without it the price could be
+    mistaken for a seat on the aircraft overhead; stops, then the date, go first."""
+    flight = fare_flight(fare)
+    extras = [p for p in (fare_date(fare), fare_stops(fare)) if p]
+    while True:
+        parts = ([flight] if flight else []) + extras
+        if not parts:
+            return "", fonts_[-1]
+        s = " \u00b7 ".join(parts)
         for font in fonts_:
             if font.width(s) <= width:
                 return s, font
-        parts.pop(0)
-    return "", fonts_[-1]
+        if not extras:
+            return draw.fit(s, fonts_[-1], width), fonts_[-1]
+        extras.pop()
 
 
 def _route(img: Image.Image, x: int, y: int, o: str, d: str, font, col, arrow_col) -> int:
@@ -150,7 +176,10 @@ class FaresScreen(Screen):
         draw.text(img, 2, 2, "CHEAPEST SEAT", tiny, pal.muted)
         fno = fi.flight_number(f)
         if fno:
-            draw.text(img, W - 2, 2, f"{fno} NOW", tiny, draw.scale(pal.primary, 0.6), align="right")
+            # the price is for the route, not for the aircraft overhead: say so
+            label = f"ROUTE OF {fno.replace(' ', '')}"
+            if tiny.width(label) <= W - 2 - tiny.width("CHEAPEST SEAT") - 6 - 2:
+                draw.text(img, W - 2, 2, label, tiny, draw.scale(pal.primary, 0.6), align="right")
 
         # route, centred
         route_w = big.width(o) + 3 + 13 + 3 + big.width(d)

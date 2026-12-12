@@ -224,7 +224,7 @@ def test_scheduler_idle_overhead_and_alerts():
     # rotation advances after the overhead duration
     d = screens["overhead"].duration(ctx)
     ids = {sch.select(make_ctx(flights=ctx.flights, cfg=cfg), 1.0 + d + k).screen.id for k in range(3)}
-    assert "board" in ids or "stats" in ids
+    assert ids & {"radar", "board", "stats"}
     # emergency interrupts
     em = samples.emergency()
     ctx = make_ctx(flights=[samples.swiss(), em], cfg=cfg)

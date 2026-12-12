@@ -1,0 +1,329 @@
+"""Radar screen: a round scope with every flight in range plus details of one.
+
+    +-------------------------------+--------------------------------+
+    |        .-~~~~-.     N         | [LX] LX 318                    |
+    |      /    .     \\             | ZRH>LHR                        |
+    |     |  .  +  *-  |            | FL350 ^                        |
+    |      \\    sweep  /            | 452KT                          |
+    |  15KM `-.____.-'              | NE 3.5NM              A20N     |
+    +-------------------------------+--------------------------------+
+
+Home is the centre, the outer ring is config.location.radius_km, "up" is
+config.display.radar_up_deg (0 = north). The sweep turns once per SWEEP_S;
+blips light up as it passes and fade to a faint glow (phosphor look).
+Everything static (rings, N, labels) is cached; per frame we paste one rotated
+sweep mask and a few small blips.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+from functools import lru_cache
+
+from PIL import Image, ImageDraw
+
+from ... import units
+from ...models import Flight
+from .. import draw, fonts
+from .. import flightinfo as fi
+from .base import Screen, register
+
+W, H = 128, 64
+S = 61                    # scope box (odd: exact centre pixel)
+SX, SY = 1, 1             # scope box top-left
+R = S // 2                # 30 px radius
+CX, CY = SX + R, SY + R   # centre pixel (31, 31)
+SWEEP_S = 4.0             # seconds per revolution
+TRAIL_DEG = 70.0          # sweep afterglow
+TEXT_X = 66
+MAX_SELECT = 5
+HIST_LEN = 8              # positions kept per aircraft
+HIST_EVERY = 3.0          # s between stored positions
+HIST_MAX_AGE = 90.0       # s; older points/aircraft are dropped
+HIST_MAX_HEX = 200
+
+
+# ------------------------------------------------------------------ geometry
+
+def blip_xy(bearing_deg: float, distance_km: float, radius_km: float, up_deg: float = 0.0,
+            cx: int = CX, cy: int = CY, r: int = R) -> tuple[int, int]:
+    """Pixel of an aircraft at bearing/distance from home. Beyond the range it is
+    clamped to the edge, so 'just outside' aircraft still show on the rim."""
+    radius_km = max(0.1, radius_km or 0.1)
+    frac = max(0.0, distance_km or 0.0) / radius_km
+    rr = min(frac, 1.0) * (r - 1)
+    a = math.radians((bearing_deg or 0.0) - up_deg)
+    return int(round(cx + rr * math.sin(a))), int(round(cy - rr * math.cos(a)))
+
+
+def range_label(radius_km: float, unit_sys: str) -> str:
+    """Outer-ring range, whole numbers from 5 up so it stays tiny: '15KM', '8NM', '2.5MI'."""
+    s = units.format_distance(radius_km, unit_sys)
+    num = s.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    unit = s[len(num):]
+    try:
+        v = float(num)
+    except ValueError:
+        return s
+    return (f"{v:.0f}" if v >= 5 else f"{v:g}") + unit
+
+
+def compass8(bearing_deg: float | None) -> str:
+    if bearing_deg is None:
+        return ""
+    return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int(((bearing_deg % 360) + 22.5) // 45) % 8]
+
+
+def _vec(x: int, y: int, deg: float, length: float) -> tuple[int, int]:
+    a = math.radians(deg)
+    return int(round(x + length * math.sin(a))), int(round(y - length * math.cos(a)))
+
+
+# ------------------------------------------------------------------ cached layers
+
+@lru_cache(maxsize=8)
+def _static_layer(radius_km: float, up_deg: int, unit_sys: str, ring_col: tuple, rim_col: tuple,
+                  north_col: tuple, label_col: tuple) -> Image.Image:
+    img = Image.new("RGB", (W, H))
+    d = ImageDraw.Draw(img)
+    for k, col in ((1, ring_col), (2, ring_col)):
+        rr = R * k / 3.0
+        d.ellipse((CX - rr, CY - rr, CX + rr, CY + rr), outline=col)
+    d.ellipse((CX - R, CY - R, CX + R, CY + R), outline=rim_col)
+    # cross hairs: 1 px dots every 4 px, very dim
+    for i in range(-R + 2, R - 1, 4):
+        img.putpixel((CX + i, CY), ring_col)
+        img.putpixel((CX, CY + i), ring_col)
+    # north tick on the rim + letter just inside
+    nx, ny = _vec(CX, CY, -up_deg, R)
+    nx2, ny2 = _vec(CX, CY, -up_deg, R - 3)
+    d.line((nx, ny, nx2, ny2), fill=north_col)
+    tf = fonts.get("tom-thumb")
+    lx, ly = _vec(CX, CY, -up_deg, R - 7)
+    draw.text(img, lx - 1, ly - 2, "N", tf, north_col)
+    # range label (outer ring) in the bottom-left corner, outside the circle
+    label = range_label(radius_km, unit_sys)
+    draw.text(img, 0, H - 6, label, fonts.get("4x6"), label_col)
+    return img
+
+
+@lru_cache(maxsize=1)
+def _sweep_base() -> Image.Image:
+    """'L' mask of the sweep afterglow pointing up (12 o'clock), trail counter-clockwise."""
+    ss = 4
+    big = S * ss
+    im = Image.new("L", (big, big), 0)
+    d = ImageDraw.Draw(im)
+    steps = 28
+    for i in range(steps):
+        # PIL angles: 0 = 3 o'clock, clockwise; "up" = -90
+        a1 = -90 - TRAIL_DEG * (i + 1) / steps
+        a0 = -90 - TRAIL_DEG * i / steps
+        v = int(78 * (1 - i / steps) ** 1.6)
+        d.pieslice((0, 0, big - 1, big - 1), a1, a0, fill=v)
+    return im.resize((S, S), Image.BOX)
+
+
+@lru_cache(maxsize=120)
+def _sweep_mask(step: int) -> Image.Image:
+    """Sweep rotated clockwise by step*3 degrees."""
+    return _sweep_base().rotate(-step * 3, resample=Image.BILINEAR)
+
+
+# ------------------------------------------------------------------ screen
+
+def _priority(f: Flight) -> tuple:
+    tags = set(f.tags or [])
+    if fi.is_emergency(f):
+        p = 0
+    elif tags & {"rare", "military", "helicopter"} or f.aircraft.is_military:
+        p = 1
+    else:
+        p = 2
+    return (p, f.distance_km)
+
+
+@register
+class RadarScreen(Screen):
+    id = "radar"
+    default_duration = 20.0
+    can_show_empty = True   # may show an empty scope if it is the only configured mode
+
+    def __init__(self) -> None:
+        self._hex: str | None = None
+        self._since = 0.0
+        self._idx = 0
+        self._count = 0
+        self.history: dict[str, deque] = {}
+        self._hist_at: dict[str, float] = {}
+
+    def wants_display(self, ctx) -> bool:
+        if ctx.flights:
+            return True
+        return list(ctx.config.display.modes) == ["radar"]
+
+    def duration(self, ctx) -> float:
+        n = max(1, min(len(ctx.flights), MAX_SELECT))
+        return float(max(self.default_duration, ctx.config.display.rotation_seconds * min(n, 3)))
+
+    def content_key(self) -> str | None:
+        return "radar"  # selection changes are not screen transitions
+
+    # selection ----------------------------------------------------------
+    def _candidates(self, ctx) -> list[Flight]:
+        return sorted(ctx.flights, key=_priority)[:MAX_SELECT]
+
+    def update(self, ctx, t: float) -> None:
+        self._record(ctx)
+        cands = self._candidates(ctx)
+        self._count = len(cands)
+        if not cands:
+            self._hex = None
+            return
+        hexes = [f.aircraft.hex for f in cands]
+        rot = ctx.config.display.rotation_seconds
+        if self._hex not in hexes:
+            self._hex, self._since = hexes[0], ctx.mono
+        elif ctx.mono - self._since >= rot and len(hexes) > 1:
+            self._hex = hexes[(hexes.index(self._hex) + 1) % len(hexes)]
+            self._since = ctx.mono
+        self._idx = hexes.index(self._hex)
+
+    def _record(self, ctx) -> None:
+        """Bounded position history (bearing, distance) per aircraft."""
+        now = ctx.mono
+        for f in ctx.flights:
+            h = f.aircraft.hex
+            if now - self._hist_at.get(h, -1e9) < HIST_EVERY:
+                continue
+            self._hist_at[h] = now
+            dq = self.history.get(h)
+            if dq is None:
+                dq = self.history[h] = deque(maxlen=HIST_LEN)
+            dq.append((now, f.bearing_deg, f.distance_km))
+        # prune by age, then hard cap
+        for h in [h for h, ts in self._hist_at.items() if now - ts > HIST_MAX_AGE]:
+            self._hist_at.pop(h, None)
+            self.history.pop(h, None)
+        if len(self.history) > HIST_MAX_HEX:
+            for h, _ in sorted(self._hist_at.items(), key=lambda kv: kv[1])[: len(self.history) - HIST_MAX_HEX]:
+                self._hist_at.pop(h, None)
+                self.history.pop(h, None)
+
+    def selected(self, ctx) -> Flight | None:
+        return next((f for f in ctx.flights if f.aircraft.hex == self._hex), None)
+
+    # drawing ------------------------------------------------------------
+    def render(self, img: Image.Image, t: float, ctx) -> None:
+        pal = ctx.palette
+        loc = ctx.config.location
+        up = int(getattr(ctx.config.display, "radar_up_deg", 0) or 0) % 360
+        phosphor = pal.accent
+        static = _static_layer(float(loc.radius_km), up, ctx.units, (24, 34, 28),
+                               draw.scale(phosphor, 0.28), draw.scale(pal.muted, 1.2), draw.scale(pal.muted, 0.9))
+        img.paste(static, (0, 0))
+
+        # sweep (screen angle; clockwise from up)
+        sweep = (ctx.mono % SWEEP_S) / SWEEP_S * 360.0
+        img.paste(phosphor, (SX, SY), _sweep_mask(int(sweep // 3) % 120))
+        ex, ey = _vec(CX, CY, sweep, R - 1)
+        ImageDraw.Draw(img).line((CX, CY, ex, ey), fill=draw.scale(phosphor, 0.45))
+
+        # home marker
+        img.paste(pal.soft, (CX - 1, CY, CX + 2, CY + 1))
+        img.paste(pal.soft, (CX, CY - 1, CX + 1, CY + 2))
+
+        sel = self.selected(ctx)
+        radius = float(loc.radius_km)
+        for f in ctx.flights:
+            if sel is not None and f.aircraft.hex == sel.aircraft.hex:
+                continue
+            x, y = blip_xy(f.bearing_deg, f.distance_km, radius, up)
+            a = ((f.bearing_deg or 0) - up) % 360
+            since = ((sweep - a) % 360) / 360.0 * SWEEP_S     # s since the sweep passed
+            k = 0.3 + 0.7 * math.exp(-since / 1.1)
+            col = pal.alert if fi.is_emergency(f) else phosphor
+            img.paste(draw.scale(col, k), (x, y, x + 2, y + 2))
+
+        if sel is not None:
+            self._draw_selected(img, ctx, sel, radius, up, t)
+            self._draw_text(img, ctx, sel)
+        elif not ctx.flights:
+            draw.text(img, TEXT_X + 31, 24, "no aircraft", fonts.get("5x7"), pal.muted, align="center")
+            draw.text(img, TEXT_X + 31, 34, "in range", fonts.get("5x7"), pal.muted, align="center")
+
+        if not ctx.online:
+            draw.offline_dot(img, t)
+
+    def _draw_selected(self, img, ctx, f: Flight, radius: float, up: int, t: float) -> None:
+        pal = ctx.palette
+        col = pal.alert if fi.is_emergency(f) else pal.primary
+        # trail of recent positions (dim dots)
+        hist = list(self.history.get(f.aircraft.hex, ()))[:-1]
+        for i, (_, b, dkm) in enumerate(hist):
+            x, y = blip_xy(b, dkm, radius, up)
+            img.paste(draw.scale(col, 0.15 + 0.25 * (i + 1) / max(1, len(hist))), (x, y, x + 1, y + 1))
+        x, y = blip_xy(f.bearing_deg, f.distance_km, radius, up)
+        trk = f.aircraft.track_deg
+        if trk is not None and not fi.is_ground(f):
+            ex, ey = _vec(x, y, trk - up, 6)
+            ImageDraw.Draw(img).line((x, y, ex, ey), fill=draw.scale(col, 0.75))
+        pulse = 0.75 + 0.25 * math.sin(t * 5)
+        img.paste(draw.scale(col, pulse), (x - 1, y - 1, x + 2, y + 2))
+
+    def _draw_text(self, img, ctx, f: Flight) -> None:
+        pal = ctx.palette
+        u = ctx.units
+        head = fonts.get("6x10")
+        small = fonts.get("5x7")
+        tiny = fonts.get("4x6")
+        tw = W - TEXT_X - 1
+        x = TEXT_X
+        # line 1: badge + flight number / identity
+        code = fi.airline_code(f)
+        ident = fi.flight_number(f) or fi.identity(f)
+        if code and ident.replace(" ", "").startswith(code):
+            bw = draw.badge(img, x, 1, code, small, h=11)
+            rest = ident[len(code):].strip() if ident.startswith(code) else ident
+            draw.text(img, x + bw + 3, 2, draw.fit(rest, head, tw - bw - 3), head,
+                      pal.alert if fi.is_emergency(f) else pal.primary)
+        else:
+            draw.text(img, x, 2, draw.fit(ident, head, tw), head, pal.alert if fi.is_emergency(f) else pal.primary)
+        # line 2: route, else model / operator
+        r = f.route
+        o = fi.airport_code(r.origin if r else None)
+        d = fi.airport_code(r.destination if r else None)
+        if o or d:
+            line2, c2 = f"{o or '?'}>{d or '?'}", pal.secondary
+        else:
+            line2, c2 = (fi.type_long(f) or (f.info.operator if f.info and f.info.operator else "")), pal.secondary
+        if line2:
+            draw.Marquee(small, tw, speed=14, pause=2.0).draw(img, x, 15, line2, c2, ctx.mono)
+        # altitude (+ trend), speed, direction + distance
+        ac = f.aircraft
+        alt = units.format_altitude(ac.alt_ft, u, on_ground=fi.is_ground(f))
+        if alt:
+            w = draw.text(img, x, 25, alt, head, pal.accent)
+            trend = fi.vertical_trend(f) if alt != "GND" else 0
+            if trend:
+                rows = [(2, 3), (1, 4), (0, 5)]
+                if trend < 0:
+                    rows = rows[::-1]
+                c = pal.accent if trend > 0 else pal.primary
+                for i, (a, b) in enumerate(rows):
+                    img.paste(c, (x + w + 2 + a, 29 + i, x + w + 2 + b, 30 + i))
+        spd = units.format_speed(ac.ground_speed_kt, u)
+        if spd:
+            draw.text(img, x, 37, spd, small, draw.scale(pal.accent, 0.85))
+        dist = units.format_distance(f.distance_km, u)
+        where = " ".join(s for s in (compass8(f.bearing_deg) if f.distance_km and f.distance_km > 0.05 else "",
+                                     dist) if s)
+        if where:
+            draw.text(img, x, 46, where, small, pal.soft)
+        tc = fi.type_label(f)
+        if tc:
+            draw.text(img, W - 1, 57, tc, tiny, pal.muted, align="right")
+        if self._count > 1:
+            draw.progress_dots(img, x + 12, 60, self._count, self._idx, draw.scale(pal.primary, 0.85), pal.dim,
+                               gap=4)

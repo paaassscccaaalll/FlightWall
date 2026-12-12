@@ -28,7 +28,7 @@ BRIGHTNESS_HARD_MAX = 70  # power budget: 4 A shared by panel and Pi
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 # Display modes the rotation can contain (ids used in config + renderer registry).
-ALL_MODES = ["overhead", "board", "stats", "destination", "fares"]
+ALL_MODES = ["overhead", "radar", "board", "stats", "destination", "fares"]
 
 
 class _M(BaseModel):
@@ -77,8 +77,10 @@ class Theme(_M):
 
 
 class Display(_M):
-    modes: list[str] = Field(default_factory=lambda: ["overhead", "board", "stats"])
+    modes: list[str] = Field(default_factory=lambda: ["overhead", "radar", "board", "stats"])
     rotation_seconds: int = Field(10, ge=3, le=120)
+    # compass direction shown "up" on the radar screen (match the wall / viewer); 0 = north-up
+    radar_up_deg: int = Field(0, ge=0, lt=360)
     # metric: altitude m, speed km/h, distance km
     # imperial: ft, mph, mi
     # aviation: flight level / ft, kt, nm
@@ -126,6 +128,7 @@ class Widgets(_M):
     # "Cheapest seat on this route" (Travelpayouts, needs api_keys["travelpayouts"]; else QR link only)
     fare_finder: bool = True
     fare_currency: Literal["CHF", "EUR", "USD", "GBP"] = "CHF"
+    airline_logos: bool = True  # fetched at runtime into the cache dir, never bundled
 
 
 class OpenSky(_M):

@@ -177,3 +177,53 @@ def test_snapshots_include_fares():
     out = paths.REPO_ROOT / "var" / "snapshots"
     names = {p.stem for p in render_all(out, scale=6)}
     assert {"fares", "fares_qr", "fares_long_price"} <= names
+
+
+@pytest.mark.parametrize("dep", [20270114, 3.5, None, ["2027-01-14"], b"2027-01-14", "", "2027-00-10", "2027-13-01"])
+def test_fare_date_never_crashes_on_odd_departure(dep):
+    from flightwall.render.modes.fares import departure_day
+    f = samples.sample_fare(departure_at=dep)
+    assert fare_date(f) == "" and departure_day(f) is None
+    sw = samples.swiss()
+    assert lit(render(ctx_with([sw], {sw.aircraft.hex: (f, URL)}))) > 100
+
+
+def test_departed_fare_shows_search_qr_instead():
+    sw = samples.swiss()
+    past = samples.sample_fare(departure_at="2026-12-20T10:00:00+01:00")   # ctx "now" is 2026-12-24
+    ctx = ctx_with([sw], {sw.aircraft.hex: (past, URL)})
+    assert pick(ctx)[1] is None
+    ctx.clock_ok = False            # untrusted clock: do not judge
+    assert pick(ctx)[1] is past
+    today = samples.sample_fare(departure_at="2026-12-24T22:00:00+01:00")
+    assert pick(ctx_with([sw], {sw.aircraft.hex: (today, URL)}))[1] is today
+
+
+def test_detail_line_always_keeps_the_fares_own_flight():
+    f = samples.sample_fare(airline="LX", flight_number="9999", transfers=3)
+    for width in (124, 90, 60, 40):
+        s, font = detail_line(f, [fonts.get("5x7"), fonts.get("4x6")], width)
+        assert s.startswith("LX 9999") and font.width(s) <= width
+    s, _ = detail_line(f, [fonts.get("5x7")], 60)
+    assert "STOPS" not in s  # stops dropped before the date
+    f2 = samples.sample_fare(airline=None, flight_number=None)
+    s, _ = detail_line(f2, [fonts.get("5x7")], 124)
+    assert s == "14 JAN \u00b7 NONSTOP"
+
+
+def test_top_label_is_about_the_route():
+    from flightwall.render.modes import fares as fares_mod
+    seen = []
+    orig = fares_mod.draw.text
+
+    def spy(img, x, y, s, font, color, align="left"):
+        seen.append(s)
+        return orig(img, x, y, s, font, color, align)
+
+    sw = samples.swiss()
+    fares_mod.draw.text = spy
+    try:
+        render(ctx_with([sw], {sw.aircraft.hex: (samples.sample_fare(), URL)}))
+    finally:
+        fares_mod.draw.text = orig
+    assert "ROUTE OF LX318" in seen and not any(s.endswith(" NOW") for s in seen)

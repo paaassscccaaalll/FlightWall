@@ -31,6 +31,7 @@ class Screen:
     id: ClassVar[str] = "base"
     widget: ClassVar[str | None] = None  # config.widgets attribute that enables it
     default_duration: ClassVar[float] = 10.0
+    can_show_empty: ClassVar[bool] = False  # may appear with no flights in range (see Scheduler.rotation)
 
     def enabled(self, ctx: "RenderContext") -> bool:
         return self.widget is None or bool(getattr(ctx.config.widgets, self.widget, True))
@@ -55,6 +56,6 @@ class Screen:
 
 
 def create_all() -> dict[str, Screen]:
-    from . import (alerts, board, boot_info, destination, fares, idle, overhead, stats,  # noqa: F401
-                   test_pattern)
+    from . import (alerts, board, boot_info, destination, fares, idle, overhead, radar,  # noqa: F401
+                   stats, test_pattern)
     return {k: cls() for k, cls in REGISTRY.items()}

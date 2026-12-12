@@ -88,6 +88,26 @@ def render_all(out: Path, scale: int = 6) -> list[Path]:
     ctxe = _ctx(cfg, flights, alert_flight=samples.emergency())
     shot("emergency", lambda img: screens["emergency"].render(img, 0.0, ctxe))
 
+    from .modes.radar import RadarScreen
+
+    def radar_shot(name, flights, cfg_, steps=12):
+        scr = RadarScreen()
+        c = None
+        for i in range(steps):  # build a little position history and settle the sweep
+            for f in flights:
+                f.bearing_deg = (f.bearing_deg + 1.5) % 360
+            c = _ctx(cfg_, flights, mono=100.0 + i * 3.1)
+            scr.update(c, i * 3.1)
+        shot(name, lambda img: scr.render(img, 0.0, c))
+
+    radar_set = [f for f in samples.all_samples() if f.aircraft.hex != "abc123"][:8]
+    radar_shot("radar", radar_set, cfg)
+    cfg_r = Config()
+    cfg_r.display.radar_up_deg = 90
+    cfg_r.display.units = "metric"
+    radar_shot("radar_rotated", [f for f in samples.all_samples() if f.aircraft.hex != "abc123"][:8], cfg_r, 9)
+    radar_shot("radar_busy", samples.many_flights(50), cfg)
+
     sw = samples.swiss()
     ctxf = _ctx(cfg, [sw], fares={sw.aircraft.hex: (samples.sample_fare(), "https://www.google.com/travel/flights?q=ZRH+to+LHR")})
     shot("fares", lambda img: screens["fares"].render(img, 0.0, ctxf))
