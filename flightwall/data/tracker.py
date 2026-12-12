@@ -7,6 +7,7 @@ Contract (docs/ARCHITECTURE.md):
     t.provider_status()  -> {name: {last_success, last_error, last_error_at, calls, failures, ...}}
     t.errors()           -> recent errors [{ts, msg}] (newest last, max 20)
     t.stats()            -> today's stats dict (see stats.DailyStats.snapshot)
+    t.fare_for(flight)   -> fares.Fare | None (cached, non-blocking); t.fare_search_url(flight) -> str | None
     t.update_config(cfg); t.stop()
 
 Design notes
@@ -36,6 +37,7 @@ from ..config import Config, Widgets
 from ..models import Aircraft, AircraftInfo, Flight, Route
 from . import airports, geo
 from .adsbdb import AdsbdbClient
+from .fares import Fare, FareFinder, search_url
 from .providers import AllProvidersFailed, NothingDue, PositionProvider, ProviderChain, build_providers
 from .stats import DailyStats
 
@@ -234,6 +236,27 @@ class _FlightBuilder:
     def _invalidate(self) -> None:
         self._flights_at = -1e18
 
+    # fares ("cheapest seat on this route") ---------------------------------------
+    @staticmethod
+    def _route_codes(flight: Flight) -> tuple[str, str] | None:
+        r = flight.route
+        if r and r.origin and r.destination and r.origin.iata and r.destination.iata:
+            return r.origin.iata, r.destination.iata
+        return None
+
+    def _fare_lookup(self, origin: str, dest: str) -> Fare | None:
+        return None
+
+    def fare_for(self, flight: Flight) -> Fare | None:
+        """Cheapest recent one-way fare for the flight's route; non-blocking, None if unknown."""
+        codes = self._route_codes(flight)
+        return self._fare_lookup(*codes) if codes else None
+
+    def fare_search_url(self, flight: Flight) -> str | None:
+        """Public flight-search link for a QR code (works without any token)."""
+        codes = self._route_codes(flight)
+        return search_url(*codes) if codes else None
+
     def _error(self, msg: str) -> None:
         with self._lock:
             self._errors.append({"ts": self.clock(), "msg": msg})
@@ -262,6 +285,7 @@ class Tracker(_FlightBuilder):
         self.adsbdb = adsbdb or AdsbdbClient(self._cache_dir, session=session, clock=clock, mono=mono)
         self.daily = DailyStats(self._cache_dir / "stats_today.json" if self._cache_dir else None,
                                 clock=clock, mono=mono)
+        self.fares = FareFinder(config, self._cache_dir, session=session, clock=clock, mono=mono)
         self._last_success_m: float | None = None   # monotonic time of last position fetch
         self._last_source: str | None = None
         self._stop_evt = threading.Event()
@@ -278,6 +302,7 @@ class Tracker(_FlightBuilder):
             return
         self._stop_evt.clear()
         self.adsbdb.start()
+        self.fares.start()
         self._thread = threading.Thread(target=self._run, name="tracker", daemon=True)
         self._thread.start()
 
@@ -286,7 +311,7 @@ class Tracker(_FlightBuilder):
         self._wake.set()
         if self._thread:
             self._thread.join(timeout=20)
-        for fn in (self.adsbdb.stop, self.daily.save, self.chain.save_state):
+        for fn in (self.adsbdb.stop, self.fares.stop, self.daily.save, self.chain.save_state):
             try:
                 fn()
             except Exception:
@@ -296,6 +321,7 @@ class Tracker(_FlightBuilder):
         with self._lock:
             old = self.config
             self.config = config
+            self.fares.update_config(config)
             if self._fixed_providers is None and (
                     old.data.position_providers != config.data.position_providers
                     or old.data.opensky != config.data.opensky
@@ -327,6 +353,7 @@ class Tracker(_FlightBuilder):
     def provider_status(self) -> dict:
         st = self.chain.status()
         st["adsbdb"] = self.adsbdb.status()
+        st["fares"] = self.fares.status()
         return st
 
     def stats(self) -> dict:
@@ -353,6 +380,9 @@ class Tracker(_FlightBuilder):
             self._invalidate()
         flights = self.flights()
         self.adsbdb.want((f.aircraft.callsign for f in flights), (f.aircraft.hex for f in flights))
+        if self.fares.enabled():
+            for f in flights:      # prefetch fares only for routes of flights in range
+                self.fare_for(f)
         self.daily.update(flights)
         log.debug("%s: %d aircraft, %d in range", source, len(aircraft), len(flights))
         return True
@@ -380,3 +410,6 @@ class Tracker(_FlightBuilder):
 
     def _info_for(self, hex_):
         return self.adsbdb.aircraft(hex_)
+
+    def _fare_lookup(self, origin, dest):
+        return self.fares.fare_for(origin, dest)

@@ -12,6 +12,7 @@ any number here: these services change their terms often.
 | Positions | OpenSky Network | optional OAuth2 client (free account) | anon. 400, user 4,000 credits/day | non-commercial / research | with credentials: regular; without: anonymous last resort |
 | Route, aircraft | adsbdb.com | no | 512 req/min per IP (server code) | route data © D. Taylor & J. Mason, no redistribution | enrichment, cached |
 | Weather | Open-Meteo | no | <10,000/day, 5,000/h, 600/min | non-commercial, **CC BY 4.0 attribution** | idle + destination weather |
+| Fares | Travelpayouts / Aviasales Data API | token (free partner account) | 600 req/min; cache 24 h recommended | partner terms; cached user searches (≤48 h old) | "cheapest seat" fare, QR fallback |
 | Airports | OurAirports CSV | n/a | offline | public domain | bundled `assets/airports.csv` |
 | Airlines | OpenFlights airlines.dat | n/a | offline | ODbL 1.0 (contents DbCL) | bundled `assets/airlines.csv` |
 
@@ -20,7 +21,7 @@ All HTTP requests share one session setup (`flightwall/data/http.py`) with an ov
 
 **Attribution:** the web UI (About or Health page) should show:
 "Aircraft data: adsb.fi (https://adsb.fi), adsb.lol (ODbL); routes: adsbdb.com;
-weather: Open-Meteo.com (CC BY 4.0); airports: OurAirports; airlines: OpenFlights (ODbL)".
+weather: Open-Meteo.com (CC BY 4.0); fares: Aviasales; airports: OurAirports; airlines: OpenFlights (ODbL)".
 
 ---
 
@@ -144,22 +145,60 @@ so they share one parser (`flightwall/data/providers.py: parse_readsb`). Distanc
 - Airline logos: no source found with a licence that allows bundling. The renderer uses coloured
   code badges.
 
-## "Cheapest seat on this route": skipped
-I found no free, keyless and legitimate source:
-- **Amadeus Self-Service** (previously the usual free tier) was shut down on 2026-07-17. Only
-  enterprise contracts remain.
-- **Kiwi Tequila** and **Skyscanner** are partner-only (applications, commercial agreements).
-  **Kayak** price insights are for partners only.
-- **Google Flights** has no API, and scraping it (or airline sites) breaks their terms, so this is excluded.
-- **Travelpayouts / Aviasales Data API**: free, but needs an **account** (affiliate programme)
-  and a token. It returns *cached* cheapest prices from users' searches (2–7 days old) for
-  origin→destination pairs, which is the closest legitimate option. **Needs the user's decision**,
-  because it means signing up and accepting affiliate terms.
-- SerpApi and similar resellers are paid, with tiny free quotas behind an account, and they scrape
-  Google.
+## "Cheapest seat on this route": Travelpayouts / Aviasales Data API, plus a QR fallback
+Decision (user, 2026-12): build it on the Travelpayouts Data API, with a QR-code fallback.
+Code: `flightwall/data/fares.py` (`FareFinder`, `Fare`, `search_url`).
+API docs: https://support.travelpayouts.com/hc/en-us/articles/203956163-Aviasales-Data-API.
+Access requirements: https://support.travelpayouts.com/hc/en-us/articles/203956083.
+Rate limits: https://support.travelpayouts.com/hc/en-us/articles/4402565416594-API-rate-limits.
+All facts checked on 2026-12-12.
 
-Decision: the feature is not implemented. If the user signs up for Travelpayouts, a
-`data/prices.py` could query `prices_for_dates` per IATA pair and cache it for a day.
+- **Endpoint:** `GET https://api.travelpayouts.com/aviasales/v3/prices_for_dates?origin=ZRH&destination=LHR&currency=chf&sorting=price&limit=1&one_way=true`
+  with the header `X-Access-Token`. The response looks like
+  `{"success": true, "currency": "chf", "data": [{origin_airport, destination_airport, price, airline (IATA), flight_number, departure_at, transfers, duration, link, ...}]}`.
+  - Without a token the API returns 401.
+  - An unknown code returns 400 `{"error":"bad request: unknown location code ...","success":false}`.
+- **What the price means:** the docs say this endpoint "returns the cheapest tickets for specific
+  dates found by Aviasales users in the last 48 hours". The cache itself keeps data up to 7 days.
+  - It is **not a live quote**. The panel should say something like "from CHF 73" or "seen recently".
+  - Coverage depends on what people searched. Many routes return nothing, which we treat as "no fare".
+  - The "market" (which agencies' prices appear) defaults from the origin.
+- **Airport vs city codes:** both are accepted. Live comparison on 2026-12-12:
+  - `ZRH→LHR` gave CHF 73 (BA, LHR only); `ZRH→LON` gave CHF 35 (easyJet to **Stansted**).
+  - `ZRH→NYC` returned the same rows as `ZRH→JFK`.
+  - We query **airport codes**, so the fare matches the route shown on the panel. City codes would
+    be cheaper but often for a different airport.
+- **Limits:** 600 requests/min per token (`X-Rate-Limit: 600`). Travelpayouts recommends caching
+  Data API results for 24 h. FlightWall:
+  - sends at most 1 request per 3 s, and only for routes of flights currently in range (prefetched
+    by the tracker), deduplicated, with a queue of at most 50 routes;
+  - caches each route + currency for **24 h**. "No fare" results (empty data, 400 unknown code,
+    404) are cached for 24 h too;
+  - persists the cache to `cache_dir()/fares.json` at most once an hour and at stop (2,000 entries max);
+  - on network errors, 429 or 5xx, moves the route to the back of the queue and backs off (30 s,
+    doubling up to 10 min);
+  - on 401 or 403 (bad token) backs off for 1 h and caches nothing.
+- **Token:** the token lives in `config.data.api_keys["travelpayouts"]`, coming from the gitignored
+  `secrets.json` on the device. It is sent only as a header (never in a URL), never logged, and never
+  written to the cache. Without a token, or with `widgets.fare_finder` off, nothing is requested
+  and `fare_for()` returns None.
+- **Terms and attribution:** the Data API is free for registered Travelpayouts partners ("Access is
+  allowed without restrictions, but you must have a token"). The Data API docs set no explicit
+  attribution requirement. The Search API terms forbid automated collection from *live search
+  results*, which we do not use. Showing "prices: Aviasales" in the web UI credits line is
+  recommended anyway. We do not use the affiliate `link` field: no affiliate markers.
+- **QR fallback:** `search_url("ZRH", "LHR")` returns
+  `https://www.google.com/travel/flights?q=ZRH+to+LHR`.
+  - It is a plain public Google Flights search link with no affiliate marker or tracking. Google
+    Flights has no API, but opening a link on the user's own phone is normal use.
+  - At 50 characters it fits a version-3 QR code (29×29 modules) at error correction L, or
+    version 4 (33×33) at M.
+  - Verified: the link answers 302 to Google's consent page, with the query preserved in
+    `continue=`. I did not automate past the consent page; please scan it once on a phone.
+  - The renderer can always show the QR, even without a token or a cached fare.
+- **Demo data:** `FixtureTracker` serves the recorded fare `tests/fixtures/travelpayouts_prices_zrh_lhr.json`
+  (link fields stripped). With `demo_extras` on, every other route gets a **synthetic** fare
+  derived from its distance, so the screen can be developed offline.
 
 ## Fixtures (`tests/fixtures/`, recorded with `python tools/record_fixtures.py`)
 - `positions/adsbfi_zrh_{0..3}.json` and `adsblol_zrh_{0..3}.json` are four snapshots 15 s apart
@@ -172,4 +211,6 @@ Decision: the feature is not implemented. If the user signs up for Travelpayouts
   hex above, including 404s. The single samples are `adsbdb_callsign_SWR318.json`,
   `adsbdb_callsign_unknown.json`, `adsbdb_aircraft_4B1814.json` and `adsbdb_aircraft_unknown.json`.
 - `openmeteo_zrh.json` and `openmeteo_jfk.json` are weather samples.
+- `travelpayouts_prices_zrh_lhr.json` is a Travelpayouts `prices_for_dates` answer with the link fields
+  stripped.
 - Everything is public ADS-B and flight data. Aircraft owners are airlines, companies or "Private".

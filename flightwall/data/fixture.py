@@ -9,6 +9,9 @@ Used by the renderer's --fake-data mode and by tests. No network access at all.
 * Routes and aircraft info come from tests/fixtures/adsbdb_*.json.
 * demo_extras.json adds a few synthetic aircraft (A380, military, squawk 7700)
   so alert screens can be developed.
+* Fares: recorded Travelpayouts answers (travelpayouts_prices_*.json) for
+  their routes; with demo_extras, every other route gets a SYNTHETIC fare
+  derived from its great-circle distance, so the fares screen always has data.
 """
 
 from __future__ import annotations
@@ -23,7 +26,9 @@ from typing import Callable
 from .. import paths
 from ..config import Config
 from ..models import Aircraft, AircraftInfo, Route
+from . import airports, geo
 from .adsbdb import parse_aircraft, parse_route
+from .fares import Fare, parse_prices
 from .providers import parse_readsb
 from .stats import DailyStats
 from .tracker import _FlightBuilder
@@ -50,6 +55,8 @@ class FixtureTracker(_FlightBuilder):
         self._t0 = mono()
         self._calls = 0
         self.daily = DailyStats(None, clock=clock, mono=mono)
+        self._demo_extras = demo_extras
+        self._fares: dict[tuple[str, str], Fare] = {}
         self._load(demo_extras)
 
     # loading ------------------------------------------------------------------
@@ -84,8 +91,19 @@ class FixtureTracker(_FlightBuilder):
                         target[key.upper() if parser is parse_route else key.lower()] = obj
             except Exception as e:
                 log.warning("fixture %s not loaded: %s", name, e)
-        log.info("fixture tracker: %d snapshots, %d routes, %d aircraft infos",
-                 len(self._snapshots), len(self._routes), len(self._infos))
+        for f in sorted(self.dir.glob("travelpayouts_prices_*.json")):
+            try:
+                body = json.loads(f.read_text(encoding="utf-8"))
+                rows = body.get("data") or []
+                if rows:
+                    o, d = rows[0]["origin_airport"], rows[0]["destination_airport"]
+                    fare = parse_prices(body, o, d, "CHF", self.clock())
+                    if fare:
+                        self._fares[(o, d)] = fare
+            except Exception as e:
+                log.warning("skipping fare fixture %s: %s", f, e)
+        log.info("fixture tracker: %d snapshots, %d routes, %d aircraft infos, %d fares",
+                 len(self._snapshots), len(self._routes), len(self._infos), len(self._fares))
 
     # replay -------------------------------------------------------------------
     def _shift(self, acs: list[Aircraft]) -> list[Aircraft]:
@@ -119,6 +137,22 @@ class FixtureTracker(_FlightBuilder):
 
     def _info_for(self, hex_):
         return self._infos.get(hex_.lower())
+
+    def _fare_lookup(self, origin, dest):
+        if not self.config.widgets.fare_finder:
+            return None
+        fare = self._fares.get((origin, dest))
+        if fare is not None or not self._demo_extras:
+            return fare
+        a, b = airports.lookup(origin), airports.lookup(dest)
+        if not (a and b and a.lat is not None and b.lat is not None):
+            return None
+        km = geo.haversine_km(a.lat, a.lon, b.lat, b.lon)
+        # SYNTHETIC demo fare: plausible-looking, deterministic per route.
+        return Fare(origin=origin, destination=dest, price=float(round(29 + km * 0.07)),
+                    currency=self.config.widgets.fare_currency, airline=None, flight_number=None,
+                    departure_at=time.strftime("%Y-%m-%dT07:00:00+00:00", time.gmtime(self.clock() + 14 * 86400)),
+                    transfers=0 if km < 3500 else 1, found_at=self.clock())
 
     # Tracker interface ------------------------------------------------------------
     def start(self) -> None:
