@@ -31,7 +31,6 @@ const show = (e, on = true) => e && e.classList.toggle('hidden', !on);
 // ------------------------------------------------------------------ state
 let cfg = null;          // public config from the server
 let meta = { modes: ['overhead', 'board', 'stats', 'destination'], brightness_max: 70 };
-let authState = { pin_set: false, logged_in: true };
 let activeTab = 'live';
 const dirty = new Set(); // page ids with unsaved changes
 const collectors = {};   // page id -> [fn(patch)] for non-input widgets
@@ -49,7 +48,7 @@ function errText(data, status) {
   if (Array.isArray(d)) return t('err_invalid');
   return t('err_status', { status });
 }
-async function api(method, path, body, retry = true) {
+async function api(method, path, body) {
   const opts = { method, headers: {}, credentials: 'same-origin' };
   if (method !== 'GET') opts.headers['X-FlightWall'] = '1';
   if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
@@ -57,10 +56,6 @@ async function api(method, path, body, retry = true) {
   try { r = await fetch(path, opts); } catch (e) { throw new ApiError(t('err_offline'), null, 0); }
   let data = null;
   try { data = await r.json(); } catch (e) { /* not json */ }
-  if (r.status === 401 && data && data.detail === 'pin_required' && retry) {
-    if (await askPin()) return api(method, path, body, false);
-    throw new ApiError(t('err_pin_required'), null, 401, data);
-  }
   if (!r.ok) throw new ApiError(errText(data, r.status), data && data.errors, r.status, data);
   return data;
 }
@@ -85,49 +80,31 @@ function fieldName(path) {
   return S[key] !== undefined ? t(key) : path;
 }
 
-/* modal({text, input, ok, cancel, danger, onOk}) -> Promise<boolean>
-   onOk(value) may return a string (error shown, dialog stays open) or nothing (closes). */
+/* modal({text, ok, cancel, danger, onOk}) -> Promise<boolean>
+   onOk() may return a string (error shown, dialog stays open) or nothing (closes). */
 function modal(o) {
   return new Promise((resolve) => {
-    const m = $('#modal'), inp = $('#modalInput'), okB = $('#modalOk'), cB = $('#modalCancel'), err = $('#modalError');
+    const m = $('#modal'), okB = $('#modalOk'), cB = $('#modalCancel'), err = $('#modalError');
     $('#modalText').textContent = o.text;
     err.textContent = '';
-    show(inp, !!o.input); inp.value = '';
     okB.textContent = o.ok || t('ok');
     cB.textContent = o.cancel || t('cancel');
     okB.className = 'btn ' + (o.danger ? 'danger' : 'primary');
     show(m);
-    (o.input ? inp : cB).focus();
-    const close = (v) => { show(m, false); okB.onclick = cB.onclick = inp.onkeydown = null; resolve(v); };
+    cB.focus();
+    const close = (v) => { show(m, false); okB.onclick = cB.onclick = null; resolve(v); };
     okB.onclick = async () => {
       if (!o.onOk) return close(true);
       okB.disabled = true;
       try {
-        const res = await o.onOk(inp.value);
-        if (typeof res === 'string') { err.textContent = res; inp.select(); } else close(true);
+        const res = await o.onOk();
+        if (typeof res === 'string') err.textContent = res; else close(true);
       } finally { okB.disabled = false; }
     };
     cB.onclick = () => close(false);
-    inp.onkeydown = (ev) => { if (ev.key === 'Enter') okB.click(); };
   });
 }
 const confirmBox = (text, ok, danger = false) => modal({ text, ok, danger });
-
-async function askPin() {
-  return modal({
-    text: t('pin_prompt'), input: true, ok: t('pin_unlock'),
-    onOk: async (pin) => {
-      if (!/^\d{4,12}$/.test(pin)) return t('pin_format');
-      try {
-        await api('POST', '/api/login', { pin }, false);
-        await loadAuth();
-      } catch (e) {
-        if (e.status === 429) return t('err_too_many_attempts', { retry_after: e.data.retry_after });
-        return e.message;
-      }
-    },
-  });
-}
 
 // ------------------------------------------------------------------ path helpers
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -224,11 +201,20 @@ function readInput(inp) {
   if (inp.type === 'color') return inp.value.toUpperCase();
   return inp.value;
 }
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/* Only keys whose value differs from the loaded config go into the patch: the server merges
+   partial updates, so two phones editing different settings don't overwrite each other. */
+function setIfChanged(patch, key, value) {
+  const norm = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : v);
+  let orig = getPath(cfg, key);
+  if (orig == null && typeof value === 'string') orig = '';
+  if (!same(norm(value), norm(orig))) setPath(patch, key, value);
+}
 function collect(pageId, patch) {
   const page = $('#page-' + pageId);
   $$('[data-k]', page).forEach((inp) => {
     if (inp.type === 'radio' && !inp.checked) return;
-    setPath(patch, inp.dataset.k, readInput(inp));
+    setIfChanged(patch, inp.dataset.k, readInput(inp));
   });
   (collectors[pageId] || []).forEach((fn) => fn(patch));
 }
@@ -258,7 +244,7 @@ function updateShows() {
 async function save() {
   const patch = {};
   dirty.forEach((p) => collect(p, patch));
-  if (!Object.keys(patch).length) { clearDirty(); return; }
+  if (!Object.keys(patch).length) { clearDirty(); toast(t('nothing_changed')); return; }
   const btn = $('#saveBtn');
   btn.disabled = true;
   $$('.invalid').forEach((e) => e.classList.remove('invalid'));
@@ -416,7 +402,7 @@ function drawModes() {
         onclick: () => { [modeOrder[i + 1], modeOrder[i]] = [modeOrder[i], modeOrder[i + 1]]; markDirty('display'); drawModes(); } }));
   }));
 }
-collectors.display = [(patch) => { setPath(patch, 'display.modes', modeOrder.filter((m) => m.on).map((m) => m.id)); }];
+collectors.display = [(patch) => { setIfChanged(patch, 'display.modes', modeOrder.filter((m) => m.on).map((m) => m.id)); }];
 
 const THEME_DEFAULTS = { primary: '#FFB000', secondary: '#00C8FF', accent: '#7CFF4F', muted: '#606060', alert: '#FF3030' };
 function renderThemePreview() {
@@ -457,7 +443,7 @@ function renderChips() {
       el('div', { class: 'chip-add' }, input, el('button', { type: 'button', class: 'btn small', text: t('add'), onclick: add })));
   });
 }
-collectors.fun = [(patch) => { Object.entries(chipState).forEach(([p, v]) => setPath(patch, p, v)); }];
+collectors.fun = [(patch) => { Object.entries(chipState).forEach(([p, v]) => setIfChanged(patch, p, v)); }];
 
 // ------------------------------------------------------------------ wifi
 function bars(signal) {
@@ -487,13 +473,15 @@ async function loadWifi() {
     el('span', { class: 'ssid', text: s.name }),
     s.active ? el('span', { class: 'pill ok', text: t('wifi_in_use') }) : w.hotspot ? null
       : el('button', { type: 'button', class: 'btn small ghost', text: t('wifi_forget'), onclick: () => forgetNet(s) })))) : [el('li', { class: 'hint', style: 'padding:12px', text: t('wifi_none_saved') })]));
+  renderStaticChange(w.static_change || {});
   const st = w.static;
   $('#staticOn').checked = st.static_ip_enabled;
   $('#staticIp').value = st.static_ip || (c.addresses || [])[0] || '';
   $('#staticGw').value = st.gateway || c.gateway || '';
   $('#staticDns').value = st.dns || (c.dns || []).join(' ');
   show($('#staticFields'), st.static_ip_enabled);
-  ['#staticOn', '#staticApply', '#staticIp', '#staticGw', '#staticDns'].forEach((id) => { $(id).disabled = !!w.hotspot; });
+  const changing = ['applying', 'waiting_confirm'].includes((w.static_change || {}).state);
+  ['#staticOn', '#staticApply', '#staticIp', '#staticGw', '#staticDns'].forEach((id) => { $(id).disabled = !!w.hotspot || changing; });
   show($('#staticHotspot'), !!w.hotspot);
   // outcome of the last join (netwatch), shown prominently after the phone reconnects
   const j = ns.join, jb = $('#wifiJoinResult');
@@ -515,7 +503,7 @@ async function scanWifi() {
 }
 function netItem(n) {
   const li = el('li');
-  const secured = !!n.security;
+  const secured = !!n.security && !/^(open|none|--)$/i.test(n.security);
   const head = el('button', { type: 'button', class: 'net' },
     bars(n.signal), el('span', { class: 'ssid', text: n.ssid }),
     el('span', { class: 'meta', text: n.in_use ? t('wifi_in_use') : secured ? t('wifi_secured') : t('wifi_open') }));
@@ -549,7 +537,7 @@ function joinForm(ssid, secured) {
   return el('div', { class: 'join' }, ssidIn && el('label', { class: 'field' }, ssidIn),
     (secured || ssid === null) && el('label', { class: 'field' }, pw),
     (secured || ssid === null) && el('label', { class: 'toggle', style: 'border:0' }, showPw, el('span', { text: t('wifi_show_pw') })),
-    el('p', { class: 'hint', text: t('wifi_join_note') }), go);
+    (secured || ssid === null) && el('p', { class: 'hint', text: t('wifi_join_note') }), go);
 }
 async function forgetNet(s) {
   if (!(await confirmBox(t('wifi_forget_confirm', { ssid: s.name }), t('wifi_forget'), true))) return;
@@ -558,13 +546,54 @@ async function forgetNet(s) {
 async function applyStatic() {
   const on = $('#staticOn').checked;
   const body = { enabled: on, address: $('#staticIp').value.trim(), gateway: $('#staticGw').value.trim(), dns: $('#staticDns').value.trim() };
-  const msg = on ? t('static_confirm', { ip: body.address.split('/')[0] }) : t('static_off_confirm');
+  const secs = meta.static_confirm_s || 120;
+  const msg = on ? t('static_confirm', { url: `http://${body.address.split('/')[0]}/`, min: Math.round(secs / 60) })
+    : t('static_off_confirm');
   if (!(await confirmBox(msg, t('static_apply')))) return;
   try {
-    const res = await api('POST', '/api/wifi/static', body);
-    toast(on ? t('static_done', { url: res.new_url }) : t('static_off_done'));
-    setTimeout(loadWifi, 2500);
+    await api('POST', '/api/network/static-ip', body);
+    if (!on) toast(t('static_off_done'), false, null, 8000);
+    loadWifi();
+    pollStatic();
   } catch (e) { fail(e); }
+}
+/* Address change in progress: where to go, and the Keep button (only on the NEW address). */
+let staticTimer = null;
+function renderStaticChange(sc) {
+  const box = $('#staticChange');
+  const recent = sc.ts && Date.now() / 1000 - sc.ts < 1800;
+  const toDhcp = sc.new && sc.new.method === 'auto';
+  if (!sc.state || sc.state === 'idle' || !recent || (toDhcp && sc.state === 'confirmed')) { show(box, false); return; }
+  const here = !!sc.new_url && sc.new_url.replace(/[/]$/, '') === location.origin;
+  const kids = [];
+  let cls = 'note warn';
+  if (sc.state === 'applying') kids.push(t('static_applying', { url: sc.new_url || '' }));
+  else if (sc.state === 'waiting_confirm') {
+    if (here) {
+      kids.push(t('static_keep_here', { s: sc.seconds_left ?? '' }));
+      kids.push(el('div', { class: 'row-actions', style: 'margin-top:10px' },
+        el('button', { type: 'button', class: 'btn primary', text: t('static_keep'), onclick: confirmStatic })));
+    } else {
+      kids.push(t('static_go_to', { s: sc.seconds_left ?? '' }), ' ', el('a', { href: sc.new_url, text: sc.new_url }));
+    }
+  } else if (sc.state === 'confirmed') { cls = 'note good'; kids.push(t('static_kept')); }
+  else if (sc.state === 'reverted') kids.push(t('static_reverted'));
+  else if (sc.state === 'failed') { cls = 'note bad'; kids.push(t('static_failed', { error: sc.error || '' })); }
+  box.className = cls;
+  box.replaceChildren(...kids);
+  show(box);
+}
+function pollStatic() {
+  clearInterval(staticTimer);
+  staticTimer = setInterval(async () => {
+    let sc;
+    try { sc = await api('GET', '/api/network/static-ip'); } catch (e) { return; } // old address gone: expected
+    renderStaticChange(sc);
+    if (!['applying', 'waiting_confirm'].includes(sc.state)) { clearInterval(staticTimer); loadWifi(); }
+  }, 2000);
+}
+async function confirmStatic() {
+  try { await api('POST', '/api/network/static-ip/confirm'); toast(t('static_kept')); loadWifi(); } catch (e) { fail(e); }
 }
 
 // ------------------------------------------------------------------ health
@@ -628,31 +657,6 @@ async function loadHealth() {
 }
 
 // ------------------------------------------------------------------ system
-async function loadAuth() {
-  authState = await api('GET', '/api/auth');
-  const lb = $('#lockBtn');
-  show(lb, authState.pin_set);
-  lb.textContent = authState.logged_in ? t('lock_unlocked') : t('lock_locked');
-  $('#pinState').textContent = authState.pin_set ? t('pin_on') : t('pin_off');
-  $('#btnPinSet').textContent = authState.pin_set ? t('pin_change') : t('pin_set');
-  show($('#btnPinRemove'), authState.pin_set);
-  show($('#btnLogout'), authState.pin_set && authState.logged_in);
-}
-async function setPin() {
-  const a = $('#pinNew').value, b = $('#pinRepeat').value;
-  if (!/^\d{4,12}$/.test(a)) { toast(t('pin_format'), true); return; }
-  if (a !== b) { toast(t('pin_mismatch'), true); return; }
-  try {
-    await api('POST', '/api/pin', { new_pin: a });
-    $('#pinNew').value = $('#pinRepeat').value = '';
-    await loadAuth();
-    toast(t('pin_saved'));
-  } catch (e) { fail(e); }
-}
-async function removePin() {
-  if (!(await confirmBox(t('pin_remove_confirm'), t('pin_remove'), true))) return;
-  try { await api('POST', '/api/pin', { new_pin: null }); await loadAuth(); toast(t('pin_removed')); } catch (e) { fail(e); }
-}
 async function command(cmd, okMsg) {
   try { await api('POST', '/api/commands', { cmd }); toast(okMsg || t('cmd_sent')); } catch (e) { fail(e); }
 }
@@ -692,12 +696,6 @@ async function updatePoll() {
     if (st.phase === 'done') setTimeout(() => location.reload(), 4000);
   }
 }
-async function exportCfg(ev) {
-  if (authState.pin_set && !authState.logged_in) {
-    ev.preventDefault();
-    if (await askPin()) location.href = '/api/config/export';
-  }
-}
 async function importCfg(ev) {
   const file = ev.target.files[0];
   ev.target.value = '';
@@ -712,7 +710,7 @@ async function factoryReset() {
   if (!(await confirmBox(t('reset_confirm'), t('reset_btn'), true))) return;
   try {
     cfg = await api('POST', '/api/config/factory-reset', { keep_network: keep });
-    clearDirty(); fill(); await loadAuth(); toast(t('reset_done'));
+    clearDirty(); fill(); toast(t('reset_done'));
   } catch (e) { fail(e); }
 }
 
@@ -753,11 +751,6 @@ function wire() {
   $('#btnReboot').addEventListener('click', reboot);
   $('#btnUpdCheck').addEventListener('click', updateCheck);
   $('#btnUpdInstall').addEventListener('click', updateInstall);
-  $('#btnPinSet').addEventListener('click', setPin);
-  $('#btnPinRemove').addEventListener('click', removePin);
-  $('#btnLogout').addEventListener('click', async () => { await api('POST', '/api/logout'); await loadAuth(); toast(t('logged_out')); });
-  $('#lockBtn').addEventListener('click', async () => { if (!authState.logged_in) { if (await askPin()) toast(t('unlocked')); } else setTab('system'); });
-  $('#btnExport').addEventListener('click', exportCfg);
   $('#importFile').addEventListener('change', importCfg);
   $('#btnReset').addEventListener('click', factoryReset);
   window.addEventListener('beforeunload', (e) => { if (dirty.size) { e.preventDefault(); e.returnValue = ''; } });
@@ -774,9 +767,14 @@ async function start() {
     meta = await api('GET', '/api/meta');
     $('#brightness').max = meta.brightness_max;
     $('#updVersion').textContent = t('upd_version', { v: meta.version.version + (meta.version.git ? ` (${meta.version.git})` : '') });
-    await Promise.all([loadConfig(), loadAuth()]);
+    await loadConfig();
   } catch (e) { fail(e); }
-  setTab(location.hash.slice(1) || 'live');
+  let tab = location.hash.slice(1) || 'live';
+  try { // opened on the new fixed address while a change waits for "Keep": go straight there
+    const sc = await api('GET', '/api/network/static-ip');
+    if (sc.state === 'waiting_confirm' || sc.state === 'applying') { tab = 'wifi'; pollStatic(); }
+  } catch (e) { /* ignore */ }
+  setTab(tab);
 }
 document.addEventListener('DOMContentLoaded', start);
 })();

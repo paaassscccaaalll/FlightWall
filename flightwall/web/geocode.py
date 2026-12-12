@@ -3,7 +3,7 @@
 Uses OpenStreetMap Nominatim, whose usage policy
 (https://operations.osmfoundation.org/policies/nominatim/, checked 2026-12)
 allows occasional, user-triggered lookups if the client
-  * sends at most 1 request per second       -> global lock + min interval below
+  * sends at most 1 request per second       -> one fetch at a time + min interval below
   * identifies itself with a custom User-Agent -> USER_AGENT
   * caches results                            -> in-memory LRU cache
   * does not do autocomplete / bulk queries   -> the UI only searches on a button press
@@ -50,9 +50,18 @@ def parse_coords(q: str) -> tuple[float, float] | None:
     return None
 
 
+class GeocodeBusy(GeocodeError):
+    """Another lookup is talking to the server right now; the caller answers 503."""
+
+
 class Geocoder:
+    """Cache lookups take a short lock only. The network fetch holds a separate, non-blocking
+    "fetch slot": a second lookup while one is in flight gets GeocodeBusy instead of queueing,
+    so web worker threads are never stuck behind a slow server."""
+
     def __init__(self):
-        self._lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._fetch_slot = threading.Lock()
         self._last = 0.0
         self._cache: OrderedDict[str, tuple[float, list[dict[str, Any]]]] = OrderedDict()
 
@@ -66,6 +75,14 @@ class Geocoder:
         with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 - fixed https base URL
             return json.loads(r.read(512_000).decode("utf-8"))
 
+    def _cached(self, key: str) -> list[dict[str, Any]] | None:
+        with self._cache_lock:
+            hit = self._cache.get(key)
+            if hit and time.time() - hit[0] < CACHE_TTL_S:
+                self._cache.move_to_end(key)
+                return hit[1]
+        return None
+
     def search(self, q: str, lang: str = "en") -> list[dict[str, Any]]:
         q = " ".join(q.split())[:200]
         if len(q) < 3:
@@ -77,12 +94,16 @@ class Geocoder:
         if not base:
             raise GeocodeError("Address search is switched off. Please enter coordinates instead.")
         key = f"{lang}|{q.lower()}"
-        with self._lock:  # also serialises requests -> never more than 1/s
-            hit = self._cache.get(key)
-            if hit and time.time() - hit[0] < CACHE_TTL_S:
-                self._cache.move_to_end(key)
-                return hit[1]
-            wait = self._last + MIN_INTERVAL_S - time.time()
+        hit = self._cached(key)
+        if hit is not None:
+            return hit
+        if not self._fetch_slot.acquire(blocking=False):
+            raise GeocodeBusy("busy")
+        try:
+            hit = self._cached(key)  # filled by the lookup that just finished?
+            if hit is not None:
+                return hit
+            wait = self._last + MIN_INTERVAL_S - time.time()  # <= 1.1 s: Nominatim's 1 req/s
             if wait > 0:
                 time.sleep(wait)
             params = urllib.parse.urlencode({"q": q, "format": "jsonv2", "limit": 5, "accept-language": lang})
@@ -92,14 +113,17 @@ class Geocoder:
                 raise GeocodeError("Address search needs internet. You can type coordinates instead.") from e
             finally:
                 self._last = time.time()
-            out = []
-            for item in data if isinstance(data, list) else []:
-                try:
-                    out.append({"label": str(item.get("display_name", ""))[:160],
-                                "lat": round(float(item["lat"]), 6), "lon": round(float(item["lon"]), 6)})
-                except (KeyError, TypeError, ValueError):
-                    continue
+        finally:
+            self._fetch_slot.release()
+        out = []
+        for item in data if isinstance(data, list) else []:
+            try:
+                out.append({"label": str(item.get("display_name", ""))[:160],
+                            "lat": round(float(item["lat"]), 6), "lon": round(float(item["lon"]), 6)})
+            except (KeyError, TypeError, ValueError):
+                continue
+        with self._cache_lock:
             self._cache[key] = (time.time(), out)
             while len(self._cache) > CACHE_SIZE:
                 self._cache.popitem(last=False)
-            return out
+        return out

@@ -80,8 +80,14 @@ def reboot(delay: float = 1.5) -> bool:
 
 # ------------------------------------------------------------------ updates
 
+SIMULATED_INSTALL_S = 3.0
+
+
 def update_check() -> dict[str, Any]:
-    """{"current", "latest", "available"} or {"error": str}. Takes a few seconds (git fetch)."""
+    """{"current", "latest", "available"} or {"error": str}; {"error": "busy"} while an
+    install runs (update.sh holds its lock). Takes a few seconds (git fetch)."""
+    if update_running():
+        return {"error": "busy"}
     if not _updates_real():
         from .health import version
 
@@ -109,22 +115,40 @@ def _write_state(phase: str, message: str) -> None:
                       json.dumps({"phase": phase, "message": message, "ts": time.time()}).encode())
 
 
-def update_install() -> dict[str, Any]:
-    """Start update.sh detached (it restarts this web process). Progress: update_state()."""
+BUSY_PHASES = ("starting", "installing", "rolling_back")
+BUSY_MAX_AGE_S = 900  # a state older than this is a leftover (e.g. power cut mid-update)
+
+
+def update_running() -> bool:
     st = update_state()
-    if st.get("phase") in ("installing", "rolling_back") and time.time() - st.get("ts", 0) < 600:
-        return {"ok": False, "error": "An update is already running."}
+    ts = st.get("ts") if isinstance(st.get("ts"), (int, float)) else 0
+    return st.get("phase") in BUSY_PHASES and time.time() - ts < BUSY_MAX_AGE_S
+
+
+def update_install() -> dict[str, Any]:
+    """Start update.sh detached (it restarts this web process). Progress: update_state().
+
+    Returns {"ok": True} or {"ok": False, "busy": bool, "error": str}. Never overwrites the
+    state of an update that is already running (update.sh holds a lock and writes it)."""
+    if update_running():
+        return {"ok": False, "busy": True, "error": "An update is already running."}
     if not _updates_real():
         def fake():
             _write_state("installing", "Installing (simulated on the development computer)…")
-            time.sleep(3)
+            time.sleep(SIMULATED_INSTALL_S)
             _write_state("done", "Simulated update finished. Nothing was changed.")
 
+        _write_state("starting", "Starting the update…")
         threading.Thread(target=fake, daemon=True).start()
         return {"ok": True, "simulated": True}
-    _write_state("starting", "Starting the update…")
+    t0 = time.time()
     p = _sudo(UPDATE_INSTALL_CMD, timeout=20)
     if p is None or p.returncode != 0:
-        _write_state("failed", "The update could not be started.")
-        return {"ok": False, "error": "The update could not be started."}
+        err = ((p.stderr or "") if p is not None else "").lower()
+        if "already" in err or update_running():  # unit flightwall-update exists = update running
+            return {"ok": False, "busy": True, "error": "An update is already running."}
+        return {"ok": False, "busy": False, "error": "The update could not be started."}
+    st = update_state()
+    if not isinstance(st.get("ts"), (int, float)) or st["ts"] < t0:  # update.sh has not written yet
+        _write_state("starting", "Starting the update…")
     return {"ok": True}

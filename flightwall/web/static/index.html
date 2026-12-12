@@ -15,7 +15,6 @@
 <body>
 <header class="top">
   <div class="brand"><span class="led"></span><span>FlightWall</span></div>
-  <button id="lockBtn" class="chip-btn hidden" type="button"></button>
 </header>
 
 <nav class="tabs" id="tabs" aria-label="Sections">
@@ -186,6 +185,7 @@
     <h2 data-t="static_title"></h2>
     <p class="hint" data-t="static_hint"></p>
     <p id="staticHotspot" class="hint hidden" data-t="static_hotspot"></p>
+    <div id="staticChange" class="note hidden" role="alert"></div>
     <label class="toggle"><input type="checkbox" id="staticOn"><span data-t="static_enable"></span></label>
     <div id="staticFields" class="hidden">
       <label class="field"><span data-t="static_ip"></span><input type="text" id="staticIp" inputmode="decimal" placeholder="192.168.1.50/24"></label>
@@ -243,19 +243,6 @@
     <p id="updResult" class="hint"></p>
   </div>
   <div class="card">
-    <h2 data-t="pin_title"></h2>
-    <p id="pinState" class="hint"></p>
-    <div class="grid2">
-      <label class="field"><span data-t="pin_new"></span><input type="password" id="pinNew" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
-      <label class="field"><span data-t="pin_repeat"></span><input type="password" id="pinRepeat" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
-    </div>
-    <div class="row-actions">
-      <button type="button" class="btn primary" id="btnPinSet"></button>
-      <button type="button" class="btn ghost hidden" id="btnPinRemove" data-t="pin_remove"></button>
-      <button type="button" class="btn ghost hidden" id="btnLogout" data-t="pin_logout"></button>
-    </div>
-  </div>
-  <div class="card">
     <h2 data-t="backup_title"></h2>
     <p class="hint" data-t="backup_hint"></p>
     <div class="row-actions">
@@ -296,7 +283,6 @@
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-box">
     <p id="modalText" class="modal-text"></p>
-    <input type="password" id="modalInput" class="hidden" inputmode="numeric" autocomplete="current-password" maxlength="12">
     <p id="modalError" class="modal-err"></p>
     <div class="row-actions end">
       <button type="button" class="btn ghost" id="modalCancel"></button>

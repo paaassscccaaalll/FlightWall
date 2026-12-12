@@ -21,12 +21,14 @@ Commands issued (DEV = the WiFi device, usually wlan0; UUID = a connection UUID)
         nmcli -t -f NAME,UUID,TYPE,ACTIVE,DEVICE connection show
         nmcli -t -g IP4.ADDRESS,IP4.GATEWAY,IP4.DNS device show DEV
         nmcli -t -g ipv4.method connection show UUID
+        nmcli -t -g ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns connection show uuid UUID
     changing (polkit: network-control, settings.modify.system, wifi.scan):
         nmcli connection delete uuid UUID
         nmcli connection modify uuid UUID ipv4.method manual ipv4.addresses CIDR
               ipv4.gateway GW ipv4.dns "DNS1 DNS2"
         nmcli connection modify uuid UUID ipv4.method auto ipv4.addresses "" ipv4.gateway "" ipv4.dns ""
         nmcli --wait 30 connection up uuid UUID
+    (static IP is applied with automatic rollback, see apply_static_ip)
 
 Joining a network is NOT done here: the Pi has one radio, and while the setup
 hotspot runs NetworkManager cannot scan and a join would kill the hotspot before
@@ -168,19 +170,6 @@ def validate_static(address: Any, gateway: Any, dns: Any) -> tuple[str, str, lis
     return iface.with_prefixlen, str(gw), servers[:3]
 
 
-def _run_later(fn, delay: float = 1.5) -> None:
-    """Apply a change after the HTTP response went out (it may cut our own connection)."""
-
-    def job():
-        time.sleep(delay)
-        try:
-            fn()
-        except Exception:  # noqa: BLE001 - logged by caller's thread only
-            pass
-
-    threading.Thread(target=job, daemon=True).start()
-
-
 # ------------------------------------------------------------------ mock
 
 class _Mock:
@@ -197,6 +186,7 @@ class _Mock:
         ]
         self.static: dict[str, Any] | None = None
         self.simulate_join = True  # dev: pretend netwatch joined at once
+        self.fail_apply = False     # tests: make the static-IP apply fail
 
     def join(self, ssid: str) -> None:
         for s in self.saved:
@@ -241,6 +231,12 @@ def wifi_device() -> str:
     raise NetworkError("No WiFi adapter found.")
 
 
+def normalize_security(sec: Any) -> str:
+    """"" for open networks (netwatch writes "open", nmcli "" or "--"), else e.g. "WPA2"."""
+    s = str(sec or "").strip()
+    return "" if s.lower() in ("", "open", "none", "--") else s
+
+
 def hotspot_mode() -> bool:
     return netwatch.read_network_state().get("mode") == "hotspot"
 
@@ -264,7 +260,7 @@ def scan_from_netwatch() -> list[dict[str, Any]]:
             sig = int(n.get("signal") or 0)
         except (TypeError, ValueError):
             sig = 0
-        e = {"ssid": str(n["ssid"]), "signal": sig, "security": str(n.get("security") or ""), "in_use": False}
+        e = {"ssid": str(n["ssid"]), "signal": sig, "security": normalize_security(n.get("security")), "in_use": False}
         if e["ssid"] not in out or sig > out[e["ssid"]]["signal"]:
             out[e["ssid"]] = e
     return sorted(out.values(), key=lambda n: -n["signal"])
@@ -286,7 +282,7 @@ def scan() -> list[dict[str, Any]]:
             sig = int(f[2])
         except ValueError:
             sig = 0
-        n = {"ssid": f[1], "signal": sig, "security": f[3].strip(), "in_use": f[0].strip() == "*"}
+        n = {"ssid": f[1], "signal": sig, "security": normalize_security(f[3]), "in_use": f[0].strip() == "*"}
         old = best.get(n["ssid"])
         if old is None or n["signal"] > old["signal"] or n["in_use"]:
             n["in_use"] = n["in_use"] or bool(old and old["in_use"])
@@ -353,6 +349,12 @@ def scan_cached() -> list[dict[str, Any]]:
     return res
 
 
+def _write_join_request(req: dict[str, Any]) -> None:
+    """Atomic write that never leaves the password world-readable (mode 0640 from creation)."""
+    f = paths.run_dir() / JOIN_FILE
+    ipc._atomic_bytes(f, json.dumps(req).encode(), mode=0o640)
+
+
 def connect(ssid: Any, password: Any = "", hidden: bool = False) -> dict[str, Any]:
     """Queue a join for netwatch (it owns the single radio, see module docstring).
 
@@ -361,13 +363,7 @@ def connect(ssid: Any, password: Any = "", hidden: bool = False) -> dict[str, An
     from netwatch's network.json["join"]."""
     ssid = validate_ssid(ssid)
     password = validate_password(password)
-    req = {"ssid": ssid, "password": password, "hidden": bool(hidden), "ts": time.time()}
-    f = paths.run_dir() / JOIN_FILE
-    ipc._atomic_bytes(f, json.dumps(req).encode())
-    try:
-        os.chmod(f, 0o640)  # contains the WiFi password
-    except OSError:
-        pass
+    _write_join_request({"ssid": ssid, "password": password, "hidden": bool(hidden), "ts": time.time()})
     if is_mock() and _mock.simulate_join:
         _mock.join(ssid)
     return {"ok": True, "queued": True, "ssid": ssid}
@@ -395,35 +391,139 @@ def _active_uuid() -> str:
     return cur["uuid"]
 
 
-def set_static_ip(address: Any, gateway: Any, dns: Any, apply_later: bool = True) -> dict[str, Any]:
-    """Validate, then (after the response went out) switch the active connection to a fixed IP."""
+# ------------------------------------------------------------------ static IP (with rollback)
+#
+# Switching to a fixed address can make the device unreachable (typo, address in use, wrong
+# router). So: remember the previous IPv4 settings, apply the new ones after the HTTP answer
+# went out, then wait STATIC_CONFIRM_S for POST /api/network/static-ip/confirm, which the UI
+# sends from the *new* address. No confirmation -> the previous settings come back by
+# themselves. The caller persists config.network only after confirm_static_ip().
+
+STATIC_CONFIRM_S = 120.0
+STATIC_APPLY_DELAY_S = 1.5
+
+_static_lock = threading.Lock()
+_static: dict[str, Any] = {"state": "idle"}  # idle|applying|waiting_confirm|confirmed|reverted|failed
+_static_gen = 0
+_static_event = threading.Event()
+
+
+def _read_ipv4(uuid: str) -> dict[str, Any]:
+    if is_mock():
+        st = _mock.static
+        return ({"method": "manual", "addresses": st["address"], "gateway": st["gateway"], "dns": list(st["dns"])}
+                if st else {"method": "auto", "addresses": "", "gateway": "", "dns": []})
+    lines = _nmcli(["-t", "-g", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns",
+                    "connection", "show", "uuid", uuid]).splitlines() + ["", "", "", ""]
+    return {"method": lines[0].strip() or "auto", "addresses": lines[1].strip(),
+            "gateway": lines[2].strip(), "dns": [d for d in re.split(r"[,\s]+", lines[3].strip()) if d]}
+
+
+def _write_ipv4(uuid: str, s: dict[str, Any]) -> None:
+    if is_mock():
+        if _mock.fail_apply:
+            raise NetworkError("Simulated failure")
+        _mock.static = None if s["method"] == "auto" else \
+            {"address": s["addresses"], "gateway": s["gateway"], "dns": list(s["dns"])}
+        return
+    manual = s["method"] == "manual"
+    _nmcli(["connection", "modify", "uuid", uuid, "ipv4.method", s["method"],
+            "ipv4.addresses", s["addresses"] if manual else "",
+            "ipv4.gateway", s["gateway"] if manual else "",
+            "ipv4.dns", " ".join(s["dns"]) if manual else ""])
+    _nmcli(["--wait", "30", "connection", "up", "uuid", uuid], timeout=40)
+
+
+def static_status() -> dict[str, Any]:
+    with _static_lock:
+        st = {k: v for k, v in _static.items() if k not in ("previous", "uuid")}
+    if st.get("deadline"):
+        st["seconds_left"] = max(0, round(st["deadline"] - time.time()))
+    return st
+
+
+def _set_static(**kw: Any) -> None:
+    with _static_lock:
+        _static.update(kw)
+
+
+def apply_static_ip(address: Any, gateway: Any, dns: Any) -> dict[str, Any]:
+    """Validate and start the apply/confirm/rollback cycle; returns the planned settings at once."""
+    global _static_gen, _static_event
     _require_client_mode()
     addr, gw, servers = validate_static(address, gateway, dns)
-    if is_mock():
-        _mock.static = {"address": addr, "gateway": gw, "dns": servers}
-        return {"address": addr, "gateway": gw, "dns": servers}
+    with _static_lock:
+        if _static.get("state") in ("applying", "waiting_confirm"):
+            raise NetworkError("A change of the address is already in progress. Please wait.")
     uuid = _active_uuid()
-    mod = ["connection", "modify", "uuid", uuid, "ipv4.method", "manual", "ipv4.addresses", addr,
-           "ipv4.gateway", gw, "ipv4.dns", " ".join(servers)]
+    previous = _read_ipv4(uuid)
+    new = {"method": "manual", "addresses": addr, "gateway": gw, "dns": servers}
+    with _static_lock:
+        _static_gen += 1
+        gen = _static_gen
+        _static_event = threading.Event()
+        event = _static_event
+        _static.clear()
+        _static.update(state="applying", uuid=uuid, previous=previous, new=new, error=None,
+                       new_url=f"http://{addr.split('/')[0]}/", deadline=None, ts=time.time())
 
-    def apply():
-        _nmcli(mod)
-        _nmcli(["--wait", "30", "connection", "up", "uuid", uuid], timeout=40)
+    def job():
+        time.sleep(STATIC_APPLY_DELAY_S)
+        try:
+            _write_ipv4(uuid, new)
+        except NetworkError as e:
+            try:
+                _write_ipv4(uuid, previous)
+            except NetworkError:
+                pass
+            _set_static(state="failed", error=str(e))
+            return
+        _set_static(state="waiting_confirm", deadline=time.time() + STATIC_CONFIRM_S)
+        if event.wait(STATIC_CONFIRM_S):
+            return  # confirmed
+        with _static_lock:
+            if gen != _static_gen or _static.get("state") != "waiting_confirm":
+                return
+        try:
+            _write_ipv4(uuid, previous)
+            _set_static(state="reverted", deadline=None)
+        except NetworkError as e:
+            _set_static(state="failed", error=f"Could not restore the previous settings: {e}", deadline=None)
 
-    _run_later(apply) if apply_later else apply()
-    return {"address": addr, "gateway": gw, "dns": servers}
+    threading.Thread(target=job, daemon=True, name="static-ip").start()
+    return {"state": "applying", "address": addr, "gateway": gw, "dns": servers,
+            "new_url": f"http://{addr.split('/')[0]}/", "confirm_within_s": int(STATIC_CONFIRM_S)}
 
 
-def clear_static_ip(apply_later: bool = True) -> None:
+def confirm_static_ip() -> dict[str, Any]:
+    """Keep the new settings; returns them so the caller can persist config.network."""
+    with _static_lock:
+        if _static.get("state") != "waiting_confirm":
+            raise NetworkError("There is no address change waiting for confirmation.")
+        _static.update(state="confirmed", deadline=None)
+        new = dict(_static["new"])
+    _static_event.set()
+    return new
+
+
+def clear_static_ip() -> None:
+    """Back to an automatic (DHCP) address. No rollback (DHCP is the safe default); applied after
+    the response went out, errors are reported via static_status()."""
+    global _static_gen
     _require_client_mode()
-    if is_mock():
-        _mock.static = None
-        return
     uuid = _active_uuid()
+    with _static_lock:
+        _static_gen += 1
+        _static.clear()
+        _static.update(state="applying", new={"method": "auto"}, error=None, ts=time.time(), deadline=None)
+    _static_event.set()
 
-    def apply():
-        _nmcli(["connection", "modify", "uuid", uuid, "ipv4.method", "auto", "ipv4.addresses", "",
-                "ipv4.gateway", "", "ipv4.dns", ""])
-        _nmcli(["--wait", "30", "connection", "up", "uuid", uuid], timeout=40)
+    def job():
+        time.sleep(STATIC_APPLY_DELAY_S)
+        try:
+            _write_ipv4(uuid, {"method": "auto", "addresses": "", "gateway": "", "dns": []})
+            _set_static(state="confirmed")
+        except NetworkError as e:
+            _set_static(state="failed", error=str(e))
 
-    _run_later(apply) if apply_later else apply()
+    threading.Thread(target=job, daemon=True, name="dhcp").start()
