@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0c0f">
+<title>FlightWall</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/i18n.js" defer></script>
+<script src="/static/vendor/leaflet/leaflet.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="led"></span><span>FlightWall</span></div>
+  <button id="lockBtn" class="chip-btn hidden" type="button"></button>
+</header>
+
+<nav class="tabs" id="tabs" aria-label="Sections">
+  <button type="button" data-tab="live" data-t="tab_live"></button>
+  <button type="button" data-tab="location" data-t="tab_location"></button>
+  <button type="button" data-tab="display" data-t="tab_display"></button>
+  <button type="button" data-tab="fun" data-t="tab_fun"></button>
+  <button type="button" data-tab="wifi" data-t="tab_wifi"></button>
+  <button type="button" data-tab="health" data-t="tab_health"></button>
+  <button type="button" data-tab="system" data-t="tab_system"></button>
+</nav>
+
+<main>
+<!-- ============================================================ LIVE -->
+<section class="page" id="page-live">
+  <div class="panel-frame"><img id="liveImg" class="pixel" alt="" width="128" height="64"></div>
+  <p id="liveStale" class="note warn hidden" data-t="live_stale"></p>
+  <div class="card">
+    <h2 data-t="live_now"></h2>
+    <div id="nowBody" class="now"></div>
+  </div>
+  <div class="card row-actions">
+    <button type="button" class="btn" data-cmd="show_ip" data-t="cmd_show_ip"></button>
+    <button type="button" class="btn" data-cmd="test_pattern" data-t="cmd_test_pattern"></button>
+  </div>
+</section>
+
+<!-- ============================================================ LOCATION -->
+<section class="page" id="page-location" data-sections="location">
+  <div class="card">
+    <h2 data-t="loc_title"></h2>
+    <p class="hint" data-t="loc_intro"></p>
+    <form id="geoForm" class="search" autocomplete="off">
+      <input id="geoQuery" type="text" inputmode="search" data-tp="loc_search_ph" aria-label="Search">
+      <button type="submit" class="btn primary" data-t="loc_search_btn"></button>
+    </form>
+    <div id="geoResults" class="results"></div>
+    <div id="map" class="map"></div>
+    <p id="mapNote" class="hint hidden" data-t="loc_map_offline"></p>
+    <p class="hint" data-t="loc_map_hint"></p>
+    <div class="grid2">
+      <label class="field"><span data-t="loc_lat"></span>
+        <input type="number" step="0.00001" min="-90" max="90" data-k="location.lat" data-float inputmode="decimal"></label>
+      <label class="field"><span data-t="loc_lon"></span>
+        <input type="number" step="0.00001" min="-180" max="180" data-k="location.lon" data-float inputmode="decimal"></label>
+    </div>
+    <label class="field"><span data-t="loc_label"></span>
+      <input type="text" maxlength="40" data-k="location.label"></label>
+  </div>
+  <div class="card">
+    <h2 data-t="loc_filter_title"></h2>
+    <label class="field"><span><span data-t="loc_radius"></span> <b class="val" data-show="location.radius_km" data-unit="km"></b></span>
+      <input type="range" min="1" max="50" step="1" data-k="location.radius_km" data-float></label>
+    <div class="grid2">
+      <label class="field"><span data-t="loc_alt_min"></span>
+        <input type="number" min="0" max="60000" step="500" data-k="location.alt_min_ft" inputmode="numeric">
+        <small class="hint" data-alt-hint="location.alt_min_ft"></small></label>
+      <label class="field"><span data-t="loc_alt_max"></span>
+        <input type="number" min="0" max="60000" step="500" data-k="location.alt_max_ft" inputmode="numeric">
+        <small class="hint" data-alt-hint="location.alt_max_ft"></small></label>
+    </div>
+    <label class="toggle"><input type="checkbox" data-k="location.hide_ground"><span data-t="loc_hide_ground"></span></label>
+  </div>
+</section>
+
+<!-- ============================================================ DISPLAY -->
+<section class="page" id="page-display" data-sections="display">
+  <div class="card">
+    <h2 data-t="disp_modes_title"></h2>
+    <p class="hint" data-t="disp_modes_hint"></p>
+    <ul id="modeList" class="modes"></ul>
+    <label class="field"><span><span data-t="disp_rotation"></span> <b class="val" data-show="display.rotation_seconds" data-unit="s"></b></span>
+      <input type="range" min="3" max="120" step="1" data-k="display.rotation_seconds"></label>
+  </div>
+  <div class="card">
+    <h2 data-t="disp_bright_title"></h2>
+    <label class="field"><span><span data-t="disp_brightness"></span> <b class="val" data-show="display.brightness" data-unit="%"></b></span>
+      <input type="range" min="1" max="70" step="1" data-k="display.brightness" id="brightness"></label>
+    <p class="hint" data-t="disp_bright_hint"></p>
+  </div>
+  <div class="card">
+    <h2 data-t="disp_units_title"></h2>
+    <div class="seg" role="radiogroup">
+      <label><input type="radio" name="units" value="metric" data-k="display.units"><span><b data-t="units_metric"></b><small data-t="units_metric_d"></small></span></label>
+      <label><input type="radio" name="units" value="imperial" data-k="display.units"><span><b data-t="units_imperial"></b><small data-t="units_imperial_d"></small></span></label>
+      <label><input type="radio" name="units" value="aviation" data-k="display.units"><span><b data-t="units_aviation"></b><small data-t="units_aviation_d"></small></span></label>
+    </div>
+    <label class="toggle"><input type="checkbox" data-k="display.clock_24h"><span data-t="disp_clock24"></span></label>
+    <label class="field"><span><span data-t="disp_bootinfo"></span> <b class="val" data-show="display.boot_info_seconds" data-unit="s"></b></span>
+      <input type="range" min="0" max="120" step="5" data-k="display.boot_info_seconds"></label>
+  </div>
+  <div class="card">
+    <h2 data-t="night_title"></h2>
+    <label class="toggle"><input type="checkbox" data-k="display.night.enabled"><span data-t="night_enabled"></span></label>
+    <div class="grid2">
+      <label class="field"><span data-t="night_start"></span><input type="time" data-k="display.night.start"></label>
+      <label class="field"><span data-t="night_end"></span><input type="time" data-k="display.night.end"></label>
+    </div>
+    <div class="seg two" role="radiogroup">
+      <label><input type="radio" name="nightaction" value="dim" data-k="display.night.action"><span><b data-t="night_dim"></b></span></label>
+      <label><input type="radio" name="nightaction" value="off" data-k="display.night.action"><span><b data-t="night_off"></b></span></label>
+    </div>
+    <label class="field"><span><span data-t="night_brightness"></span> <b class="val" data-show="display.night.brightness" data-unit="%"></b></span>
+      <input type="range" min="1" max="70" step="1" data-k="display.night.brightness"></label>
+  </div>
+  <div class="card">
+    <h2 data-t="theme_title"></h2>
+    <div class="colors">
+      <label><input type="color" data-k="display.theme.primary"><span data-t="theme_primary"></span></label>
+      <label><input type="color" data-k="display.theme.secondary"><span data-t="theme_secondary"></span></label>
+      <label><input type="color" data-k="display.theme.accent"><span data-t="theme_accent"></span></label>
+      <label><input type="color" data-k="display.theme.muted"><span data-t="theme_muted"></span></label>
+      <label><input type="color" data-k="display.theme.alert"><span data-t="theme_alert"></span></label>
+    </div>
+    <div id="themePreview" class="theme-preview pixel-font"></div>
+    <button type="button" class="btn ghost" id="themeReset" data-t="theme_reset"></button>
+  </div>
+</section>
+
+<!-- ============================================================ FUN -->
+<section class="page" id="page-fun" data-sections="widgets">
+  <div class="card">
+    <h2 data-t="fun_alerts_title"></h2>
+    <label class="toggle"><input type="checkbox" data-k="widgets.rare_alert"><span><span data-t="w_rare"></span><small data-t="w_rare_d"></small></span></label>
+    <label class="toggle sub"><input type="checkbox" data-k="widgets.include_military"><span data-t="w_military"></span></label>
+    <label class="toggle sub"><input type="checkbox" data-k="widgets.include_helicopters"><span data-t="w_heli"></span></label>
+    <label class="toggle"><input type="checkbox" data-k="widgets.emergency_alert"><span><span data-t="w_emergency"></span><small data-t="w_emergency_d"></small></span></label>
+  </div>
+  <div class="card">
+    <h2 data-t="fun_extras_title"></h2>
+    <label class="toggle"><input type="checkbox" data-k="widgets.destination_weather"><span><span data-t="w_dest"></span><small data-t="w_dest_d"></small></span></label>
+    <label class="toggle"><input type="checkbox" data-k="widgets.idle_weather"><span><span data-t="w_idle_weather"></span><small data-t="w_idle_weather_d"></small></span></label>
+    <label class="toggle"><input type="checkbox" data-k="widgets.stats"><span><span data-t="w_stats"></span><small data-t="w_stats_d"></small></span></label>
+    <label class="toggle"><input type="checkbox" data-k="widgets.board"><span><span data-t="w_board"></span><small data-t="w_board_d"></small></span></label>
+  </div>
+  <div class="card">
+    <h2 data-t="watch_title"></h2>
+    <p class="hint" data-t="watch_hint"></p>
+    <div class="chiplist" data-chips="widgets.watchlist.registrations"></div>
+    <div class="chiplist" data-chips="widgets.watchlist.types"></div>
+    <div class="chiplist" data-chips="widgets.watchlist.airlines"></div>
+    <div class="chiplist" data-chips="widgets.watchlist.callsigns"></div>
+  </div>
+</section>
+
+<!-- ============================================================ WIFI -->
+<section class="page" id="page-wifi">
+  <p id="wifiMock" class="note hidden" data-t="wifi_mock"></p>
+  <p id="wifiHotspot" class="note warn hidden"></p>
+  <p id="wifiJoinResult" class="note hidden" role="alert"></p>
+  <div class="card">
+    <h2 data-t="wifi_current"></h2>
+    <div id="wifiCurrent" class="kv"></div>
+  </div>
+  <div class="card">
+    <h2 data-t="wifi_join_title"></h2>
+    <p class="hint" data-t="wifi_join_hint"></p>
+    <button type="button" class="btn primary wide" id="wifiScan" data-t="wifi_scan"></button>
+    <p id="wifiScanCached" class="hint hidden" data-t="wifi_scan_cached"></p>
+    <ul id="wifiList" class="netlist"></ul>
+    <button type="button" class="btn ghost" id="wifiOther" data-t="wifi_other"></button>
+  </div>
+  <div class="card">
+    <h2 data-t="wifi_saved"></h2>
+    <ul id="wifiSaved" class="netlist"></ul>
+  </div>
+  <div class="card">
+    <h2 data-t="static_title"></h2>
+    <p class="hint" data-t="static_hint"></p>
+    <p id="staticHotspot" class="hint hidden" data-t="static_hotspot"></p>
+    <label class="toggle"><input type="checkbox" id="staticOn"><span data-t="static_enable"></span></label>
+    <div id="staticFields" class="hidden">
+      <label class="field"><span data-t="static_ip"></span><input type="text" id="staticIp" inputmode="decimal" placeholder="192.168.1.50/24"></label>
+      <label class="field"><span data-t="static_gw"></span><input type="text" id="staticGw" inputmode="decimal" placeholder="192.168.1.1"></label>
+      <label class="field"><span data-t="static_dns"></span><input type="text" id="staticDns" inputmode="decimal" placeholder="192.168.1.1"></label>
+    </div>
+    <button type="button" class="btn primary wide" id="staticApply" data-t="static_apply"></button>
+  </div>
+</section>
+
+<!-- ============================================================ HEALTH -->
+<section class="page" id="page-health">
+  <div class="card"><h2 data-t="health_device"></h2><div id="healthDevice" class="kv"></div></div>
+  <div class="card"><h2 data-t="health_power"></h2><div id="healthPower" class="kv"></div></div>
+  <div class="card"><h2 data-t="health_display"></h2><div id="healthRenderer" class="kv"></div></div>
+  <div class="card"><h2 data-t="health_sources"></h2><div id="healthProviders" class="kv"></div></div>
+  <div class="card"><h2 data-t="health_errors"></h2><ul id="healthErrors" class="errors"></ul></div>
+  <div class="card credits">
+    <h2 data-t="credits_title"></h2>
+    <p>
+      <span data-t="credits_flights"></span>
+      <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>,
+      <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL),
+      <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb.com</a><br>
+      <span data-t="credits_weather"></span>
+      <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>
+      (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>)<br>
+      <span data-t="credits_airports"></span>
+      <a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a><br>
+      <span data-t="credits_airlines"></span>
+      <a href="https://openflights.org/data.php" target="_blank" rel="noopener">OpenFlights</a> (ODbL)<br>
+      <span data-t="credits_map"></span>
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>,
+      <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>
+    </p>
+  </div>
+</section>
+
+<!-- ============================================================ SYSTEM -->
+<section class="page" id="page-system" data-sections="data">
+  <div class="card">
+    <h2 data-t="sys_display_title"></h2>
+    <div class="row-actions">
+      <button type="button" class="btn" id="btnRestart" data-t="sys_restart"></button>
+      <button type="button" class="btn danger" id="btnReboot" data-t="sys_reboot"></button>
+    </div>
+  </div>
+  <div class="card">
+    <h2 data-t="upd_title"></h2>
+    <p id="updVersion" class="hint"></p>
+    <div class="row-actions">
+      <button type="button" class="btn" id="btnUpdCheck" data-t="upd_check"></button>
+      <button type="button" class="btn primary hidden" id="btnUpdInstall" data-t="upd_install"></button>
+    </div>
+    <p id="updResult" class="hint"></p>
+  </div>
+  <div class="card">
+    <h2 data-t="pin_title"></h2>
+    <p id="pinState" class="hint"></p>
+    <div class="grid2">
+      <label class="field"><span data-t="pin_new"></span><input type="password" id="pinNew" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
+      <label class="field"><span data-t="pin_repeat"></span><input type="password" id="pinRepeat" inputmode="numeric" autocomplete="new-password" maxlength="12"></label>
+    </div>
+    <div class="row-actions">
+      <button type="button" class="btn primary" id="btnPinSet"></button>
+      <button type="button" class="btn ghost hidden" id="btnPinRemove" data-t="pin_remove"></button>
+      <button type="button" class="btn ghost hidden" id="btnLogout" data-t="pin_logout"></button>
+    </div>
+  </div>
+  <div class="card">
+    <h2 data-t="backup_title"></h2>
+    <p class="hint" data-t="backup_hint"></p>
+    <div class="row-actions">
+      <a class="btn" id="btnExport" href="/api/config/export" download data-t="backup_export"></a>
+      <label class="btn"><span data-t="backup_import"></span><input type="file" id="importFile" accept="application/json,.json" class="visually-hidden"></label>
+    </div>
+  </div>
+  <div class="card">
+    <h2 data-t="data_title"></h2>
+    <label class="field"><span><span data-t="data_poll"></span> <b class="val" data-show="data.poll_seconds" data-unit="s"></b></span>
+      <input type="range" min="10" max="120" step="1" data-k="data.poll_seconds"></label>
+    <details>
+      <summary data-t="data_opensky"></summary>
+      <p class="hint" data-t="data_opensky_hint"></p>
+      <label class="field"><span data-t="data_client_id"></span><input type="text" data-k="data.opensky.client_id" autocomplete="off"></label>
+      <label class="field"><span data-t="data_client_secret"></span><input type="password" data-k="data.opensky.client_secret" autocomplete="off"></label>
+      <p class="hint" data-t="data_apl_hint"></p>
+      <label class="field"><span data-t="data_apl_key"></span><input type="password" data-k="data.api_keys.airplaneslive" autocomplete="off"></label>
+    </details>
+  </div>
+  <div class="card danger-zone">
+    <h2 data-t="reset_title"></h2>
+    <p class="hint" data-t="reset_hint"></p>
+    <label class="toggle"><input type="checkbox" id="resetKeepNet" checked><span data-t="reset_keep_net"></span></label>
+    <button type="button" class="btn danger" id="btnReset" data-t="reset_btn"></button>
+  </div>
+  <p class="foot"><a href="/dev" data-t="dev_link"></a></p>
+</section>
+</main>
+
+<div id="saveBar" class="savebar hidden" role="region" aria-live="polite">
+  <span data-t="unsaved"></span>
+  <button type="button" class="btn ghost" id="discardBtn" data-t="discard"></button>
+  <button type="button" class="btn primary" id="saveBtn" data-t="save"></button>
+</div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <p id="modalText" class="modal-text"></p>
+    <input type="password" id="modalInput" class="hidden" inputmode="numeric" autocomplete="current-password" maxlength="12">
+    <p id="modalError" class="modal-err"></p>
+    <div class="row-actions end">
+      <button type="button" class="btn ghost" id="modalCancel"></button>
+      <button type="button" class="btn primary" id="modalOk"></button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

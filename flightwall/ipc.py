@@ -33,6 +33,19 @@ STATUS_FILE = "status.json"
 COMMANDS_DIR = "commands"
 
 
+def _replace(tmp: str, path: Path) -> None:
+    """os.replace, retried briefly: on Windows (dev only) it fails with
+    PermissionError while the other process has the target open."""
+    for attempt in range(10):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 9:
+                raise
+            time.sleep(0.01)
+
+
 def _atomic_bytes(path: Path, data: bytes) -> None:
     # no fsync: run dir is tmpfs, durability is irrelevant, speed matters
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
@@ -40,7 +53,7 @@ def _atomic_bytes(path: Path, data: bytes) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

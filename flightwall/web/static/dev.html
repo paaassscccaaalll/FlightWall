@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlightWall dev preview</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<style>
+  html, body { margin: 0; background: #000; color: #9aa3ad; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+  .wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px; }
+  img { width: min(96vw, 2 * (100vh - 90px)); aspect-ratio: 2 / 1; image-rendering: pixelated; image-rendering: crisp-edges;
+        background: #050505; border: 1px solid #222; }
+  #bar { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+  #bar b { color: #ffb000; }
+  a { color: #00c8ff; }
+</style>
+<script src="/static/dev.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <img id="frame" alt="current panel frame" width="128" height="64">
+  <div id="bar"><span>preview <b id="pfps">-</b> fps</span><span>renderer <b id="rfps">-</b> fps</span>
+    <span>mode <b id="mode">-</b></span><span>status age <b id="age">-</b> s</span><a href="/">settings</a></div>
+</div>
+</body>
+</html>

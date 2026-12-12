@@ -49,6 +49,8 @@ apt-get install -y -q --no-install-recommends \
 # ------------------------------------------------------------------ user + dirs
 log "Creating service user and directories"
 id -u $SVC_USER >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /usr/sbin/nologin $SVC_USER
+# video: vcgencmd (temperature/undervoltage on the health page) needs /dev/vchiq
+usermod -aG video $SVC_USER
 install -d -m 0755 $BASE
 install -d -m 2775 -o $SVC_USER -g $SVC_USER $DATA $DATA/cache
 
