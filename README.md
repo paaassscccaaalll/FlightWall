@@ -20,7 +20,7 @@ Hardware: Raspberry Pi 3 Model A+, Adafruit RGB Matrix Bonnet (#3211 or a clone,
 
 ```bash
 ssh <user>@flightwall.local
-curl -fsSL https://raw.githubusercontent.com/CHANGE-ME/flightwall/main/deploy/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/paaassscccaaalll/FlightWall/main/deploy/install.sh | sudo bash
 ```
 
 This takes 10–20 minutes on a Pi 3 A+. The installer:

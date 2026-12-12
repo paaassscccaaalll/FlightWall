@@ -6,3 +6,10 @@ var/
 build/
 dist/
 .pytest_cache/
+# never commit runtime data or secrets
+config.json
+*.bad-*.json
+hotspot_password
+.env
+*.secret
+CLAUDE.md

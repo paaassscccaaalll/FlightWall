@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # FlightWall installer for a fresh Raspberry Pi OS Lite (64-bit), Bookworm or Trixie.
 #
-#   curl -fsSL https://raw.githubusercontent.com/<you>/flightwall/main/deploy/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/paaassscccaaalll/FlightWall/main/deploy/install.sh | sudo bash
 # or, from a clone:
 #   sudo ./deploy/install.sh
 #
@@ -9,7 +9,7 @@
 # Environment overrides: FLIGHTWALL_REPO, FLIGHTWALL_BRANCH, NO_REBOOT=1
 set -euo pipefail
 
-REPO="${FLIGHTWALL_REPO:-https://github.com/CHANGE-ME/flightwall.git}"
+REPO="${FLIGHTWALL_REPO:-https://github.com/paaassscccaaalll/FlightWall.git}"
 BRANCH="${FLIGHTWALL_BRANCH:-main}"
 BASE=/opt/flightwall
 APP=$BASE/app
