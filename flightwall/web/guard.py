@@ -9,7 +9,7 @@ the device from web pages the user visits elsewhere:
   names (e.g. flightwall.fritz.box) are refused too: use http://flightwall.local or the IP.
   Client mode: other hosts get 421. Hotspot mode: they are redirected to the WiFi page,
   which is what makes the phone's captive-portal sheet appear.
-* Mutating requests (anything but GET/HEAD/OPTIONS) need the header `X-FlightWall: 1`
+* Mutating requests (anything but GET/HEAD/OPTIONS) and the GETs in GUARDED_GETS need the header `X-FlightWall: 1`
   (browsers can't add it cross-site without a CORS preflight we never approve) and, if an
   Origin header is present, an allowed origin host.
 * Body size: Content-Length above the limit -> 413; bodies without a length -> 411.
@@ -38,6 +38,9 @@ STATIC_ALLOWED = {"localhost", "127.0.0.1", "::1", HOTSPOT_IP}
 BODY_LIMIT = 64 * 1024
 BODY_LIMITS = {"/api/config/import": 256 * 1024}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# GETs with side effects (root git fetch, WiFi rescan, third-party quota): a foreign
+# page could fire them with <img src=http://<device-ip>/...>, so they need the header too
+GUARDED_GETS = {"/api/update/check", "/api/wifi/scan", "/api/geocode"}
 CSRF_HEADER = "x-flightwall"
 
 # Captive-portal probes of Android, iOS/macOS, Windows, Firefox etc.
@@ -129,7 +132,7 @@ class HostAllowlist:
 
 def _touch_activity() -> None:
     try:
-        f = paths.run_dir() / ACTIVITY_FILE
+        f = paths.inbox_dir() / ACTIVITY_FILE
         f.touch(exist_ok=True)
         os.utime(f, None)
     except OSError:
@@ -182,6 +185,8 @@ class GuardMiddleware:
             target = f"[{target}]" if ":" in target else target
             return await _redirect(send, f"http://{target}/#wifi")
 
+        if path in GUARDED_GETS and hdr.get(CSRF_HEADER) != "1":
+            return await _send_json(send, 403, {"detail": "Missing X-FlightWall header."})
         if method not in SAFE_METHODS:
             if hdr.get(CSRF_HEADER) != "1":
                 return await _send_json(send, 403, {"detail": "Missing X-FlightWall header."})

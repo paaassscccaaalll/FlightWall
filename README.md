@@ -105,7 +105,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it is built, and [docs/
 Paths:
 
 - `/opt/flightwall/app`: code (git)
-- `/var/lib/flightwall`: settings
+- `/var/lib/flightwall/config`: settings (`config.json`) and the optional `secrets.json` with API keys
+- `/var/lib/flightwall/cache`, `/var/lib/flightwall/state`: caches and the hotspot password (root only)
 - `/run/flightwall`: live frame and status (RAM)
 - Logs are kept in RAM: `journalctl -u flightwall-*`
 

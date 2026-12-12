@@ -12,7 +12,7 @@ Status: agreed starting point (see `plan.md` for the requirements). Change it he
 | Processes | `flightwall-renderer` (root, owns matrix + data fetching) and `flightwall-web` (user `flightwall`, FastAPI + uvicorn, single worker) | As suggested in the plan. The renderer drops no privileges (`drop_privileges=False`) to keep file access simple; it touches only its own dirs. |
 | Shared state | `config.json` (pydantic schema in `flightwall/config.py`, atomic write); renderer polls mtime every 0.5 s | Cross-platform (works on Windows dev box), no inotify dep, under 1 s latency. |
 | Renderer → web | `/run/flightwall/frame.png` + `status.json` (tmpfs), atomic rename (`flightwall/ipc.py`) | Zero SD wear, survives either process restarting. |
-| Web → renderer | `/run/flightwall/commands/*.json` one file per command | Same reasons; tiny surface. |
+| Web → renderer | `/run/flightwall/inbox/cmd-*.json` one file per command | Same reasons; tiny surface. |
 | Fonts | hzeller BDF fonts (`4x6`, `5x7`, `6x10`, `7x13`…) bundled in `assets/fonts`, loaded with Pillow's BDF reader, no antialiasing | Crisp pixel text; same glyphs on hardware and emulator. |
 | HTTP | `requests` with a shared session, explicit User-Agent, timeouts; caches in memory, flushed to `cache/` at most every 10 min | Minimise SD writes. |
 | Airports | OurAirports CSV filtered to airports with IATA code, bundled as a compact CSV | Offline lookup, public domain. |
@@ -70,3 +70,24 @@ python -m flightwall.render.app --emulator --fake-data   # renderer with recorde
 python -m flightwall.web.app --dev                        # http://localhost:8080, /dev for big preview
 pytest
 ```
+
+
+## Privilege split (file system)
+
+The renderer and netwatch run as root, the web UI as the unprivileged `flightwall`
+user. Root never writes into a directory that `flightwall` can modify, and reads
+`flightwall`-written files only through `safeio.read_regular` (no symlinks, no
+FIFOs, no hard links, size-capped). Otherwise a bug in the web process could be
+turned into root (symlink tricks on files root writes or reads).
+
+| Path | Owner | Written by |
+|---|---|---|
+| `/var/lib/flightwall/config` | flightwall, 2770 | web: `config.json`; admin: `secrets.json` |
+| `/var/lib/flightwall/cache` | root, 0755 | renderer: data caches, logos, fonts |
+| `/var/lib/flightwall/state` | root, 0700 | netwatch: hotspot password |
+| `/run/flightwall` | root:flightwall, 2755 | renderer/netwatch/update.sh: frame, status, network, scan, update state |
+| `/run/flightwall/inbox` | flightwall, 2770 | web: commands, WiFi join request, activity heartbeat, "update starting" |
+
+update.sh keeps its rollback data in a fresh `mktemp -d` under `/run` (root only).
+The polkit rule grants the web user only WiFi scan, system-connection changes and
+network control. All three units use systemd sandboxing (ProtectSystem/Home, PrivateTmp).

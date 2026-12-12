@@ -13,16 +13,14 @@ APP=/opt/flightwall/app
 VENV=/opt/flightwall/venv
 BRANCH="${FLIGHTWALL_BRANCH:-main}"
 STATE=/run/flightwall/update.json
-FREEZE=/var/lib/flightwall/cache/pip-freeze-before-update.txt
 HEALTH_TIMEOUT=90
 SERVICES="flightwall-renderer flightwall-web flightwall-netwatch"
 
 state() {  # state <phase> <message>   (messages contain no quotes/backslashes)
-    # /run/flightwall is writable by the web user: never write to a predictable name
-    # there as root (symlink attack); mktemp creates a fresh file, mv replaces the entry.
+    # /run/flightwall is root-owned; temp file + mv so readers never see a torn file
     local tmp
     tmp=$(mktemp "$STATE.XXXXXX") || return 0
-    printf '{"phase":"%s","message":"%s","ts":%s}\n' "$1" "$2" "$(date +%s)" > "$tmp"
+    printf '{"phase":"%s","message":"%s","ts":%s}\n' "$1" "$2" "$(date +%s.%N)" > "$tmp"
     chmod 0644 "$tmp" && mv -f "$tmp" "$STATE"
     echo "[update] $1: $2"
 }
@@ -33,6 +31,12 @@ if ! flock -n 9; then
     [ "${1:-}" = "--check" ] && echo '{"error":"busy"}' && exit 1
     echo "[update] another update is running"; exit 1
 fi
+
+# rollback data lives in a fresh root-only dir (never somewhere the web user can write:
+# a planted symlink or edited freeze file would make root overwrite files or install anything)
+WORK=$(mktemp -d /run/flightwall-update.XXXXXX) || exit 1
+trap 'rm -rf "$WORK"' EXIT
+FREEZE="$WORK/pip-freeze-before-update.txt"
 
 cd "$APP" || exit 1
 CURRENT=$(git rev-parse --short HEAD)

@@ -50,7 +50,7 @@ function errText(data, status) {
 }
 async function api(method, path, body) {
   const opts = { method, headers: {}, credentials: 'same-origin' };
-  if (method !== 'GET') opts.headers['X-FlightWall'] = '1';
+  opts.headers['X-FlightWall'] = '1';
   if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
   let r;
   try { r = await fetch(path, opts); } catch (e) { throw new ApiError(t('err_offline'), null, 0); }

@@ -40,6 +40,7 @@ import time
 
 from .. import config as cfgmod
 from .. import ipc, paths
+from ..safeio import read_regular
 
 log = logging.getLogger("flightwall.netwatch")
 
@@ -60,15 +61,27 @@ _ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alikes (l/1, o/0)
 
 # ------------------------------------------------------------------ nmcli helpers
 
+_SECRET_ARGS = {"wifi-sec.psk", "802-11-wireless-security.psk", "password"}
+
+
+def _redact(args) -> list[str]:
+    """nmcli arguments for logs: the value after a password key is hidden."""
+    out, hide = [], False
+    for a in args:
+        out.append("***" if hide else a)
+        hide = a in _SECRET_ARGS
+    return out
+
+
 def nmcli(*args: str, timeout: float = 20) -> tuple[int, str]:
     try:
         p = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
         if p.returncode != 0:
-            log.debug("nmcli %s -> %s: %s", args, p.returncode, p.stderr.strip())
+            log.debug("nmcli %s -> %s: %s", _redact(args), p.returncode, p.stderr.strip())
         return p.returncode, (p.stdout.strip() if p.returncode == 0 else p.stderr.strip())
     except (OSError, subprocess.TimeoutExpired) as e:
-        log.warning("nmcli %s failed: %s", args, e)
-        return 1, str(e)
+        log.warning("nmcli %s failed: %s", _redact(args), type(e).__name__)
+        return 1, "nmcli did not finish" if isinstance(e, subprocess.TimeoutExpired) else str(e)
 
 
 def split_terse(line: str) -> list[str]:
@@ -90,15 +103,17 @@ def split_terse(line: str) -> list[str]:
 
 
 def hotspot_password() -> str:
-    """Per-device WPA2 password, generated once (no default passwords)."""
-    f = paths.config_dir() / "hotspot_password"
+    """Per-device WPA2 password, generated once (no default passwords). Kept in the
+    root-only state dir; 12 characters (~59 bits) resist offline cracking of a
+    captured handshake."""
+    f = paths.state_dir() / "hotspot_password"
     try:
-        pw = f.read_text().strip()
-        if len(pw) >= 8:
+        pw = read_regular(f, 256).decode("ascii").strip()
+        if len(pw) >= 12 and all(c in _ALPHABET for c in pw):
             return pw
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         pass
-    pw = "".join(secrets.choice(_ALPHABET) for _ in range(8))
+    pw = "".join(secrets.choice(_ALPHABET) for _ in range(12))
     cfgmod.atomic_write_text(f, pw + "\n")
     return pw
 
@@ -235,7 +250,7 @@ def hotspot_clients() -> int:
 
 def web_recently_used(grace: float = ACTIVITY_GRACE) -> bool:
     try:
-        return time.time() - (paths.run_dir() / "web_activity").stat().st_mtime < grace
+        return time.time() - (paths.inbox_dir() / "web_activity").lstat().st_mtime < grace
     except OSError:
         return False
 
@@ -243,9 +258,9 @@ def web_recently_used(grace: float = ACTIVITY_GRACE) -> bool:
 # ------------------------------------------------------------------ join requests
 
 def take_join_request() -> dict | None:
-    f = paths.run_dir() / "wifi_join.json"
+    f = paths.inbox_dir() / "wifi_join.json"
     try:
-        req = json.loads(f.read_text(encoding="utf-8"))
+        req = json.loads(read_regular(f, 16 * 1024))  # web-written: no symlinks
     except (OSError, ValueError):
         return None
     finally:
@@ -253,6 +268,8 @@ def take_join_request() -> dict | None:
             f.unlink()
         except OSError:
             pass
+    if not isinstance(req, dict):
+        return None
     ssid = str(req.get("ssid", ""))
     pw = str(req.get("password", ""))
     if not (1 <= len(ssid.encode()) <= 32) or len(pw) > 63 or (pw and len(pw) < 8):

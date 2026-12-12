@@ -1,9 +1,15 @@
 // /etc/polkit-1/rules.d/50-flightwall.rules
-// Let the web UI's service user manage WiFi through NetworkManager (scan, join, static IP)
-// without sudo. Nothing else is granted.
+// Let the web UI's service user do exactly what it needs through NetworkManager
+// without sudo: rescan WiFi, forget a network / set a static IP (system
+// connections) and re-activate a connection. Joins and the hotspot are done by
+// netwatch (root). Reading state needs no authorisation. Nothing else is granted.
 polkit.addRule(function(action, subject) {
-    if (subject.user == "flightwall" &&
-        action.id.indexOf("org.freedesktop.NetworkManager.") == 0) {
+    var allowed = [
+        "org.freedesktop.NetworkManager.wifi.scan",
+        "org.freedesktop.NetworkManager.settings.modify.system",
+        "org.freedesktop.NetworkManager.network-control"
+    ];
+    if (subject.user == "flightwall" && allowed.indexOf(action.id) >= 0) {
         return polkit.Result.YES;
     }
 });

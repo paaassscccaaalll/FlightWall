@@ -11,6 +11,8 @@ from flightwall.system import netwatch
 def tmp_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("FLIGHTWALL_RUN_DIR", str(tmp_path / "run"))
     monkeypatch.setenv("FLIGHTWALL_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setenv("FLIGHTWALL_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.delenv("FLIGHTWALL_INBOX_DIR", raising=False)
     return tmp_path
 
 
@@ -20,8 +22,8 @@ def test_split_terse_unescapes_colons():
 
 
 def _write_req(tmp_dirs, **req):
-    d = tmp_dirs / "run"
-    d.mkdir(exist_ok=True)
+    d = tmp_dirs / "run" / "inbox"
+    d.mkdir(parents=True, exist_ok=True)
     (d / "wifi_join.json").write_text(json.dumps(req))
 
 
@@ -29,7 +31,7 @@ def test_join_request_is_consumed(tmp_dirs):
     _write_req(tmp_dirs, ssid="Home", password="secretpw", hidden=False)
     req = netwatch.take_join_request()
     assert req == {"ssid": "Home", "password": "secretpw", "hidden": False}
-    assert not (tmp_dirs / "run" / "wifi_join.json").exists()
+    assert not (tmp_dirs / "run" / "inbox" / "wifi_join.json").exists()
     assert netwatch.take_join_request() is None
 
 
@@ -48,8 +50,8 @@ def test_open_network_allowed(tmp_dirs):
 
 
 def test_corrupt_join_request_ignored_and_removed(tmp_dirs):
-    d = tmp_dirs / "run"
-    d.mkdir(exist_ok=True)
+    d = tmp_dirs / "run" / "inbox"
+    d.mkdir(parents=True, exist_ok=True)
     (d / "wifi_join.json").write_text("{not json")
     assert netwatch.take_join_request() is None
     assert not (d / "wifi_join.json").exists()
@@ -57,7 +59,7 @@ def test_corrupt_join_request_ignored_and_removed(tmp_dirs):
 
 def test_hotspot_password_generated_once(tmp_dirs):
     pw = netwatch.hotspot_password()
-    assert len(pw) == 8 and pw.isalnum()
+    assert len(pw) == 12 and pw.isalnum()
     assert netwatch.hotspot_password() == pw
 
 
@@ -143,3 +145,37 @@ def test_keyword_ssid_only_addressed_by_uuid(monkeypatch):
     for c in nm.calls:
         if c[:2] in (("connection", "up"), ("connection", "delete"), ("connection", "modify")):
             assert c[2] in ("uuid", "FlightWall-Setup"), c
+
+
+def _symlink_or_skip(link, target):
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available here")
+
+
+def test_join_request_symlink_is_refused(tmp_dirs):
+    """The web user must not make root read an arbitrary file via a symlink."""
+    secret = tmp_dirs / "shadow"
+    secret.write_text(json.dumps({"ssid": "Leak", "password": "rootsecret"}))
+    d = tmp_dirs / "run" / "inbox"
+    d.mkdir(parents=True, exist_ok=True)
+    _symlink_or_skip(d / "wifi_join.json", secret)
+    assert netwatch.take_join_request() is None
+    assert secret.exists()                               # target untouched, link removed
+    assert not (d / "wifi_join.json").is_symlink()
+
+
+def test_hotspot_password_lives_in_state_dir_and_ignores_symlink(tmp_dirs):
+    (tmp_dirs / "state").mkdir()
+    secret = tmp_dirs / "shadow"
+    secret.write_text("rootpasswordhash123\n")
+    _symlink_or_skip(tmp_dirs / "state" / "hotspot_password", secret)
+    pw = netwatch.hotspot_password()
+    assert pw != "rootpasswordhash123" and len(pw) == 12
+    assert secret.read_text() == "rootpasswordhash123\n"  # replaced the link, not the target
+
+
+def test_nmcli_log_redacts_passwords():
+    assert netwatch._redact(["connection", "add", "wifi-sec.psk", "hunter22", "ssid", "Home"]) == \
+        ["connection", "add", "wifi-sec.psk", "***", "ssid", "Home"]

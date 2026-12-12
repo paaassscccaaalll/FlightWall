@@ -12,6 +12,11 @@ ExecStart=/opt/flightwall/venv/bin/python -m flightwall.system.netwatch
 WorkingDirectory=/opt/flightwall/app
 Restart=always
 RestartSec=5
+# sandbox: read-only system, writes only to FlightWall's own dirs
+ProtectSystem=strict
+ReadWritePaths=/run/flightwall /var/lib/flightwall
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

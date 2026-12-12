@@ -179,18 +179,17 @@ def test_malformed_command_files_are_ignored(tmp_dirs, monkeypatch):
     from flightwall.render import app
     monkeypatch.setattr(app, "make_tracker", lambda cfg, fake: samples.SampleTracker(cfg))
     r = app.Renderer(None, emulator=True, preview=False)
-    cdir = paths.run_dir() / ipc.COMMANDS_DIR
-    cdir.mkdir(parents=True, exist_ok=True)
+    cdir = paths.inbox_dir()
     payloads = ["{not json", "[1, 2, 3]", '"show_ip"', "null", '{"cmd": 5}', '{"args": {}}',
                 '{"cmd": "test_pattern", "args": "x"}', '{"cmd": "test_pattern", "args": {"seconds": "abc"}}',
                 '{"cmd": "test_pattern", "args": {"seconds": "inf"}}', '{"cmd": "test_pattern", "args": {"seconds": "nan"}}',
                 '{"cmd": "test_pattern", "args": {"seconds": [1]}}', '{"cmd": "no_such_cmd"}',
                 '{"cmd": "show_ip", "args": null}']
     for i, p in enumerate(payloads):
-        (cdir / f"{i:03d}.json").write_text(p, encoding="utf-8")
-    (cdir / "bin.json").write_bytes(b"\xff\xfe\x00garbage")
+        (cdir / f"cmd-{i:03d}.json").write_text(p, encoding="utf-8")
+    (cdir / "cmd-bin.json").write_bytes(b"\xff\xfe\x00garbage")
     r.tick(time.monotonic())
-    assert not list(cdir.glob("*.json"))
+    assert not list(cdir.glob("cmd-*.json"))
     assert not r.stop_requested
     for c in (None, 42, "x", {"cmd": None}, {"cmd": "test_pattern", "args": {"seconds": 1e400}}):
         r.handle_command(c, 1.0)

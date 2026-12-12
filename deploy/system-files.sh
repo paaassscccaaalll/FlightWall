@@ -6,6 +6,14 @@ set -euo pipefail
 APP="${1:-/opt/flightwall/app}"
 D="$APP/deploy"
 
+# persistent dirs. Privilege split: the web user (flightwall) may write only its
+# config dir; everything root writes lives in root-owned dirs it cannot tamper with.
+DATA=/var/lib/flightwall
+install -d -m 0755 -o root -g root "$DATA"
+install -d -m 2770 -o flightwall -g flightwall "$DATA/config"
+install -d -m 0755 -o root -g root "$DATA/cache"
+install -d -m 0700 -o root -g root "$DATA/state"
+
 install -m 0644 "$D/flightwall.env" /etc/default/flightwall
 install -m 0644 "$D/tmpfiles-flightwall.conf" /etc/tmpfiles.d/flightwall.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/flightwall.conf

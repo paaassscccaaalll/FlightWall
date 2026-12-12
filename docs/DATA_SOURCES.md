@@ -192,7 +192,7 @@ All facts checked on 2026-12-12.
     whenever an `Authorization`, `X-Access-Token` or `X-Api-Key` header is sent, because requests
     only strips `Authorization` on cross-host redirects.
 - **Token:** the token lives in `config.data.api_keys["travelpayouts"]`, coming from the gitignored
-  `secrets.json` on the device. It is sent only as a header (never in a URL), never logged, and never
+  `secrets.json` on the device (`/var/lib/flightwall/config/secrets.json`). It is sent only as a header (never in a URL), never logged, and never
   written to the cache. Without a token, or with `widgets.fare_finder` off, nothing is requested
   and `fare_for()` returns None.
 - **Terms and attribution:** the Data API is free for registered Travelpayouts partners ("Access is

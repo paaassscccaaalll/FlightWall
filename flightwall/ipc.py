@@ -3,7 +3,7 @@
     frame.png      renderer -> web   current panel frame (128x64), rewritten every
                                       `preview_interval` seconds (1 s on the Pi, 0.1 s emulator)
     status.json    renderer -> web   see write_status() for the schema
-    commands/*.json web -> renderer  one file per command: {"cmd": str, "args": {...}, "ts": float}
+    inbox/cmd-*.json web -> renderer   one file per command: {"cmd": str, "args": {...}, "ts": float}
                                       renderer executes and deletes it.
 
 Commands understood by the renderer:
@@ -27,10 +27,12 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from .safeio import read_regular
 
 FRAME_FILE = "frame.png"
 STATUS_FILE = "status.json"
-COMMANDS_DIR = "commands"
+COMMAND_PREFIX = "cmd-"   # command files lie flat in the inbox: its parent (the run dir)
+                          # is root-owned, so the inbox itself cannot be swapped for a link
 
 
 def _replace(tmp: str, path: Path) -> None:
@@ -49,13 +51,17 @@ def _replace(tmp: str, path: Path) -> None:
 def _atomic_bytes(path: Path, data: bytes, mode: int = 0o644) -> None:
     """Atomic write. The temp file is created 0600 (mkstemp), so content is never
     readable by others before the final mode is applied; use mode=0o640 for secrets
-    (the run dir is setgid flightwall, so group = flightwall)."""
+    (the run dir is setgid flightwall, so group = flightwall). The mode is set on
+    the open descriptor (fchmod), never by path."""
     # no fsync: run dir is tmpfs, durability is irrelevant, speed matters
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.chmod(tmp, mode)
+            if hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), mode)
+            else:  # Windows dev
+                os.chmod(tmp, mode)
         _replace(tmp, path)
     except BaseException:
         try:
@@ -93,13 +99,11 @@ def write_status(status: dict[str, Any]) -> None:
 
 
 def take_commands() -> list[dict[str, Any]]:
-    d = paths.run_dir() / COMMANDS_DIR
-    if not d.is_dir():
-        return []
+    d = paths.inbox_dir()   # written by the web user: files read without following links
     out = []
-    for f in sorted(d.glob("*.json")):
+    for f in sorted(d.glob(f"{COMMAND_PREFIX}*.json")):
         try:
-            out.append(json.loads(f.read_text(encoding="utf-8")))
+            out.append(json.loads(read_regular(f, 64 * 1024)))
         except (OSError, ValueError):
             pass
         try:
@@ -126,7 +130,6 @@ def read_status() -> dict[str, Any]:
 
 
 def send_command(cmd: str, **args: Any) -> None:
-    d = paths.run_dir() / COMMANDS_DIR
-    d.mkdir(parents=True, exist_ok=True)
-    name = f"{time.time():.6f}-{uuid.uuid4().hex[:8]}.json"
+    d = paths.inbox_dir()
+    name = f"{COMMAND_PREFIX}{time.time():.6f}-{uuid.uuid4().hex[:8]}.json"
     _atomic_bytes(d / name, json.dumps({"cmd": cmd, "args": args, "ts": time.time()}).encode())

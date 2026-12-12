@@ -349,7 +349,7 @@ def test_reboot_simulated_on_dev(client, monkeypatch):
 
 def test_update_simulated_on_dev(client, monkeypatch):
     monkeypatch.setattr(services, "_on_pi", lambda: False)
-    r = client.get("/api/update/check").json()
+    r = client.get("/api/update/check", headers=H).json()
     assert r["available"] is False and r["simulated"] is True
     assert client.post("/api/update/install").status_code == 403  # CSRF header missing
     assert client.post("/api/update/install", headers=H).json()["ok"] is True
@@ -370,22 +370,22 @@ def test_update_check_single_flight_and_cache(client, monkeypatch):
     app = webapp.create_app()
     with TestClient(app, base_url=BASE) as c:
         results = []
-        t = threading.Thread(target=lambda: results.append(c.get("/api/update/check")))
+        t = threading.Thread(target=lambda: results.append(c.get("/api/update/check", headers=H)))
         t.start()
         assert wait_for(lambda: calls)
-        r2 = c.get("/api/update/check")  # concurrent -> busy, no second git fetch
+        r2 = c.get("/api/update/check", headers=H)  # concurrent -> busy, no second git fetch
         assert r2.status_code == 503 and r2.json()["detail"] == "busy"
         gate.set()
         t.join()
         assert results[0].status_code == 200 and results[0].json()["available"] is True
-        assert c.get("/api/update/check").json()["latest"] == "b"  # cached
+        assert c.get("/api/update/check", headers=H).json()["latest"] == "b"  # cached
         assert len(calls) == 1
 
 
 def test_update_check_busy_from_script(client, monkeypatch):
     monkeypatch.setattr(services, "update_check", lambda: {"error": "busy"})
     with TestClient(webapp.create_app(), base_url=BASE) as c:
-        assert c.get("/api/update/check").status_code == 503
+        assert c.get("/api/update/check", headers=H).status_code == 503
 
 
 def test_update_install_does_not_clobber_running_state(client, monkeypatch):
@@ -395,7 +395,7 @@ def test_update_install_does_not_clobber_running_state(client, monkeypatch):
     r = client.post("/api/update/install", headers=H)
     assert r.status_code == 409 and r.json()["busy"] is True
     assert services.update_state()["phase"] == "installing"
-    assert client.get("/api/update/check").status_code == 503
+    assert client.get("/api/update/check", headers=H).status_code == 503
 
 
 def test_update_install_unit_exists(client, monkeypatch):
@@ -428,13 +428,13 @@ def test_geocode_coords_and_cache(client, monkeypatch):
         return [{"display_name": "Zürich, Switzerland", "lat": "47.37", "lon": "8.54"}]
 
     monkeypatch.setattr(Geocoder, "fetch", fake_fetch)
-    r = client.get("/api/geocode", params={"q": "47.1, 8.2"})
+    r = client.get("/api/geocode", params={"q": "47.1, 8.2"}, headers=H)
     assert r.json()["results"][0]["lat"] == 47.1 and not calls
-    r = client.get("/api/geocode", params={"q": "Zurich"})
+    r = client.get("/api/geocode", params={"q": "Zurich"}, headers=H)
     assert r.json()["results"][0]["label"].startswith("Zürich")
-    client.get("/api/geocode", params={"q": "zurich"})
+    client.get("/api/geocode", params={"q": "zurich"}, headers=H)
     assert len(calls) == 1
-    assert client.get("/api/geocode", params={"q": "ab"}).status_code == 400
+    assert client.get("/api/geocode", params={"q": "ab"}, headers=H).status_code == 400
 
 
 def test_geocode_busy_does_not_queue(monkeypatch):
@@ -463,10 +463,10 @@ def test_geocode_offline_and_disabled(client, monkeypatch):
         raise OSError("no network")
 
     monkeypatch.setattr(Geocoder, "fetch", boom)
-    r = client.get("/api/geocode", params={"q": "Bern"})
+    r = client.get("/api/geocode", params={"q": "Bern"}, headers=H)
     assert r.status_code == 400 and "coordinates" in r.json()["detail"]
     monkeypatch.setenv("FLIGHTWALL_GEOCODER_URL", "off")
-    assert client.get("/api/geocode", params={"q": "Basel"}).status_code == 400
+    assert client.get("/api/geocode", params={"q": "Basel"}, headers=H).status_code == 400
 
 
 # ----------------------------------------------------------------- wifi (mock)
@@ -474,7 +474,7 @@ def test_geocode_offline_and_disabled(client, monkeypatch):
 def test_wifi_mock_flow(client):
     w = client.get("/api/wifi").json()
     assert w["mock"] is True and w["current"]["ssid"] == "MockHome"
-    nets = client.get("/api/wifi/scan").json()["networks"]
+    nets = client.get("/api/wifi/scan", headers=H).json()["networks"]
     assert nets[0]["in_use"]
     assert client.post("/api/wifi/connect", json={"ssid": "Neighbour 5G", "password": "short"}, headers=H).status_code == 400
     r = client.post("/api/wifi/connect", json={"ssid": "Neighbour 5G", "password": "longenough"}, headers=H)
@@ -571,7 +571,7 @@ def test_join_writes_request_file(client):
     r = client.post("/api/wifi/connect", json={"ssid": "Home Net", "password": "correct horse", "hidden": True},
                     headers=H)
     assert r.status_code == 200 and r.json() == {"ok": True, "queued": True, "ssid": "Home Net"}
-    f = ipc.paths.run_dir() / "wifi_join.json"
+    f = ipc.paths.inbox_dir() / "wifi_join.json"
     req = json.loads(f.read_text())
     assert req["ssid"] == "Home Net" and req["password"] == "correct horse" and req["hidden"] is True
     if os.name == "posix":
@@ -604,7 +604,7 @@ def test_hotspot_mode(client):
     assert client.put("/api/config", json={"display": {"brightness": 20}},
                       headers={**H, "Host": "evil.com"}, follow_redirects=False).status_code == 302
     assert cfgmod.load_config().display.brightness == 50
-    r = client.get("/api/wifi/scan").json()
+    r = client.get("/api/wifi/scan", headers=H).json()
     assert r["from_setup_list"] is True
     assert [(n["ssid"], n["signal"], n["security"]) for n in r["networks"]] == \
         [("Strong", 80, "WPA2"), ("Cafe", 50, ""), ("Weak", 20, "WPA2")]
@@ -619,7 +619,7 @@ def test_hotspot_mode(client):
 
 
 def test_activity_heartbeat(client):
-    f = ipc.paths.run_dir() / "web_activity"
+    f = ipc.paths.inbox_dir() / "web_activity"
     client.get("/api/status")
     assert f.exists()
     first = f.stat().st_mtime
@@ -638,13 +638,13 @@ def test_wifi_scan_single_flight(client, monkeypatch):
 
     monkeypatch.setattr(network, "scan", slow_scan)
     with TestClient(webapp.create_app(), base_url=BASE) as c:
-        t = threading.Thread(target=lambda: c.get("/api/wifi/scan"))
+        t = threading.Thread(target=lambda: c.get("/api/wifi/scan", headers=H))
         t.start()
         assert wait_for(lambda: calls)
-        assert c.get("/api/wifi/scan").status_code == 503  # no stale value yet -> busy
+        assert c.get("/api/wifi/scan", headers=H).status_code == 503  # no stale value yet -> busy
         gate.set()
         t.join()
-        assert c.get("/api/wifi/scan").json()["networks"][0]["ssid"] == "A"
+        assert c.get("/api/wifi/scan", headers=H).json()["networks"][0]["ssid"] == "A"
         assert len(calls) == 1
 
 
@@ -730,3 +730,10 @@ def test_live_card_prefers_current():
     js = (webapp.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     body = js[js.index("function renderNow"):]
     assert "st.current" in body and body.index("st.current") < body.index("(st.flights || [])[0]")
+
+
+def test_side_effect_gets_need_header(client):
+    """<img src=http://<device-ip>/api/update/check> from a foreign page must not trigger a root git fetch."""
+    for path in ("/api/update/check", "/api/wifi/scan", "/api/geocode?q=Zurich"):
+        assert client.get(path).status_code == 403, path
+    assert client.get("/api/status").status_code == 200      # plain reads stay open

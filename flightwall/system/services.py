@@ -103,15 +103,24 @@ def update_check() -> dict[str, Any]:
     return data if isinstance(data, dict) else {"error": "The update check failed."}
 
 
-def update_state() -> dict[str, Any]:
+def _read_state(path) -> dict[str, Any]:
     try:
-        return json.loads((paths.run_dir() / UPDATE_STATE_FILE).read_text(encoding="utf-8"))
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) and isinstance(d.get("ts"), (int, float)) else {}
     except (OSError, ValueError):
         return {}
 
 
+def update_state() -> dict[str, Any]:
+    """Newest of update.sh's state (root, run dir) and the web's own "starting"
+    marker (inbox: the web user cannot write into the root-owned run dir)."""
+    a = _read_state(paths.run_dir() / UPDATE_STATE_FILE)
+    b = _read_state(paths.inbox_dir() / UPDATE_STATE_FILE)
+    return a if a.get("ts", 0) >= b.get("ts", 0) else b
+
+
 def _write_state(phase: str, message: str) -> None:
-    ipc._atomic_bytes(paths.run_dir() / UPDATE_STATE_FILE,
+    ipc._atomic_bytes(paths.inbox_dir() / UPDATE_STATE_FILE,
                       json.dumps({"phase": phase, "message": message, "ts": time.time()}).encode())
 
 

@@ -56,7 +56,7 @@ from .. import ipc, paths
 from . import netwatch
 
 NMCLI = "nmcli"
-JOIN_FILE = "wifi_join.json"   # web -> netwatch join request (run dir)
+JOIN_FILE = "wifi_join.json"   # web -> netwatch join request (inbox dir)
 SCAN_FILE = "scan.json"        # netwatch -> web scan list used in hotspot mode
 HOTSPOT_CON = "FlightWall-Setup"  # netwatch's AP profile; managed there, hidden from the UI
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -351,7 +351,7 @@ def scan_cached() -> list[dict[str, Any]]:
 
 def _write_join_request(req: dict[str, Any]) -> None:
     """Atomic write that never leaves the password world-readable (mode 0640 from creation)."""
-    f = paths.run_dir() / JOIN_FILE
+    f = paths.inbox_dir() / JOIN_FILE
     ipc._atomic_bytes(f, json.dumps(req).encode(), mode=0o640)
 
 

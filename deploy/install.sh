@@ -52,7 +52,7 @@ id -u $SVC_USER >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /us
 # video: vcgencmd (temperature/undervoltage on the health page) needs /dev/vchiq
 usermod -aG video $SVC_USER
 install -d -m 0755 $BASE
-install -d -m 2775 -o $SVC_USER -g $SVC_USER $DATA $DATA/cache
+install -d -m 0755 -o root -g root $DATA   # subdirs + owners: system-files.sh
 
 # ------------------------------------------------------------------ code
 log "Fetching FlightWall"

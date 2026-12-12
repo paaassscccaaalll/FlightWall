@@ -20,6 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from . import paths
+from .safeio import read_regular, read_regular_text
 
 log = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ def load_secrets() -> dict:
     """Secrets file content: {"api_keys": {name: key}, "opensky": {"client_id", "client_secret"}}.
     Missing or broken file -> {} (never crash)."""
     try:
-        d = json.loads(paths.secrets_file().read_text(encoding="utf-8"))
+        d = json.loads(read_regular(paths.secrets_file(), 256 * 1024))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -280,8 +281,9 @@ def load_config(path: Path | None = None) -> Config:
     if not path.exists():
         return apply_secrets(Config())
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:  # unreadable (permissions, I/O error, vanished): keep running on defaults
+        # root (renderer) reads this web-writable file: no symlinks, size-capped
+        text = read_regular_text(path, 1024 * 1024)
+    except (OSError, UnicodeDecodeError) as e:  # unreadable (permissions, I/O error, vanished): keep running on defaults
         log.error("config %s unreadable (%s); using defaults", path, e)
         return apply_secrets(Config())
     try:
@@ -304,7 +306,11 @@ def load_config(path: Path | None = None) -> Config:
 
 
 def _backup_bad(path: Path, text: str) -> None:
-    """Keep one copy per distinct bad file (both processes load the config often)."""
+    """Keep one copy per distinct bad file (both processes load the config often).
+    Only the web process (the config dir's owner) writes it: root services never
+    write into the web-writable config dir."""
+    if getattr(os, "geteuid", lambda: -1)() == 0:
+        return
     import hashlib
     bak = path.with_name(f"{path.stem}.bad-{hashlib.sha256(text.encode()).hexdigest()[:8]}.json")
     if not bak.exists():

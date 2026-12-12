@@ -16,6 +16,11 @@ WorkingDirectory=/opt/flightwall/app
 Restart=always
 RestartSec=3
 Nice=-10
+# sandbox: read-only system, writes only to FlightWall's own dirs
+ProtectSystem=strict
+ReadWritePaths=/run/flightwall /var/lib/flightwall
+ProtectHome=yes
+PrivateTmp=yes
 # keep memory honest on a 512 MB Pi
 MemoryMax=160M
 

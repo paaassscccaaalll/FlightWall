@@ -1,9 +1,14 @@
 """Filesystem locations shared by the renderer and the web process.
 
-On the Pi (set via systemd Environment=):
-    FLIGHTWALL_CONFIG_DIR=/var/lib/flightwall      persistent, on SD (rare writes)
-    FLIGHTWALL_CACHE_DIR=/var/lib/flightwall/cache persistent caches (batched writes)
-    FLIGHTWALL_RUN_DIR=/run/flightwall             tmpfs: frame, status, commands
+On the Pi (set via systemd Environment=). Privilege split: root services
+(renderer, netwatch, updater) write only into root-owned directories; the web
+user (`flightwall`) writes only into its own config dir and inbox, which root
+reads with safeio.read_regular (no symlinks, size-capped).
+    FLIGHTWALL_CONFIG_DIR=/var/lib/flightwall/config  web-owned: config.json, secrets.json
+    FLIGHTWALL_CACHE_DIR=/var/lib/flightwall/cache    root-owned persistent caches
+    FLIGHTWALL_STATE_DIR=/var/lib/flightwall/state    root-only (0700): hotspot password
+    FLIGHTWALL_RUN_DIR=/run/flightwall                tmpfs, root-owned: frame, status, network
+    FLIGHTWALL_INBOX_DIR=/run/flightwall/inbox        tmpfs, web-owned: commands, join requests
 
 In development everything defaults to <repo>/var/... so nothing touches the system.
 """
@@ -36,6 +41,19 @@ def cache_dir() -> Path:
 
 def run_dir() -> Path:
     return _dir("FLIGHTWALL_RUN_DIR", _DEV_VAR / "run")
+
+
+def state_dir() -> Path:
+    """Private state of the root services (never writable by the web user)."""
+    return _dir("FLIGHTWALL_STATE_DIR", _DEV_VAR / "state")
+
+
+def inbox_dir() -> Path:
+    """Where the web process drops requests for the root services."""
+    env = os.environ.get("FLIGHTWALL_INBOX_DIR")
+    p = Path(env) if env else run_dir() / "inbox"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def config_file() -> Path:
