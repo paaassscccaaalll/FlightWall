@@ -115,7 +115,8 @@ so they share one parser (`flightwall/data/providers.py: parse_readsb`). Distanc
   worker, and only for aircraft in range. It caches routes for 24 h (unknown routes 6 h) and aircraft
   for 30 days (unknown aircraft 7 days). The cache files in `cache_dir()` are written at most
   **once an hour** and at stop, and only when new entries were added (expiry alone never causes a
-  write). Entries stamped in the future (the wall clock stepped back) count as expired.
+  write). Entries stamped in the future (the clock is behind, e.g. at boot before NTP) are kept,
+  with their timestamp clamped to now and the same TTL from there.
 - Licence note in the README: route data is the work of David Taylor and Jim Mason "and may not be
   copied, published, or incorporated into other databases" without permission. FlightWall only
   displays single lookups and keeps a local cache; the cache is never committed or redistributed.
@@ -142,8 +143,7 @@ so they share one parser (`flightwall/data/providers.py: parse_readsb`). Distanc
   `assets/airlines.csv` (about 1,000 active airlines with an ICAO code, 40 KB) is therefore ODbL and
   carries a source line. It names airlines when adsbdb has no route (for example `EZY12AB` →
   easyJet). The data is partly dated; adsbdb's airline object takes precedence.
-- Airline logos: no source found with a licence that allows bundling. The renderer uses coloured
-  code badges.
+- Airline logos are not bundled; they are downloaded at runtime, see "Airline logos" below.
 
 ## "Cheapest seat on this route": Travelpayouts / Aviasales Data API, plus a QR fallback
 Decision (user, 2026-12): build it on the Travelpayouts Data API, with a QR-code fallback.
@@ -153,7 +153,7 @@ Access requirements: https://support.travelpayouts.com/hc/en-us/articles/2039560
 Rate limits: https://support.travelpayouts.com/hc/en-us/articles/4402565416594-API-rate-limits.
 All facts checked on 2026-12-12.
 
-- **Endpoint:** `GET https://api.travelpayouts.com/aviasales/v3/prices_for_dates?origin=ZRH&destination=LHR&currency=chf&sorting=price&limit=1&one_way=true`
+- **Endpoint:** `GET https://api.travelpayouts.com/aviasales/v3/prices_for_dates?origin=ZRH&destination=LHR&currency=chf&sorting=price&limit=10&one_way=true`
   with the header `X-Access-Token`. The response looks like
   `{"success": true, "currency": "chf", "data": [{origin_airport, destination_airport, price, airline (IATA), flight_number, departure_at, transfers, duration, link, ...}]}`.
   - Without a token the API returns 401.
@@ -177,7 +177,20 @@ All facts checked on 2026-12-12.
   - persists the cache to `cache_dir()/fares.json` at most once an hour and at stop (2,000 entries max);
   - on network errors, 429 or 5xx, moves the route to the back of the queue and backs off (30 s,
     doubling up to 10 min);
-  - on 401 or 403 (bad token) backs off for 1 h and caches nothing.
+  - on 401 or 403 (bad token) backs off for 1 h and caches nothing;
+  - treats a `200` with `{"success": false, "error": …}` as an error, not as "no fare": an auth
+    error if the text mentions the token, otherwise transient. It is not cached and is recorded
+    in `last_error`, with the token scrubbed from the text;
+  - treats a malformed answer as "no fare" for 6 h and records it, so there is never a hot retry
+    loop. Fields are accepted only as strings, finite numbers or valid codes;
+  - skips offers whose departure is already in the past (10 rows are requested for that reason),
+    and `fare_for()` hides a cached offer once it departs (`Fare.departed()`, `Fare.departure_ts`);
+  - uses cache keys with a version prefix (`v2:`) and rebuilds `Fare` defensively from known
+    fields, so stale or foreign entries count as "no fare";
+  - stops and drops its queue immediately when `widgets.fare_finder` is switched off;
+  - never follows redirects: a 3xx is transient. `http.fetch` in general disables redirects
+    whenever an `Authorization`, `X-Access-Token` or `X-Api-Key` header is sent, because requests
+    only strips `Authorization` on cross-host redirects.
 - **Token:** the token lives in `config.data.api_keys["travelpayouts"]`, coming from the gitignored
   `secrets.json` on the device. It is sent only as a header (never in a URL), never logged, and never
   written to the cache. Without a token, or with `widgets.fare_finder` off, nothing is requested
@@ -199,6 +212,42 @@ All facts checked on 2026-12-12.
 - **Demo data:** `FixtureTracker` serves the recorded fare `tests/fixtures/travelpayouts_prices_zrh_lhr.json`
   (link fields stripped). With `demo_extras` on, every other route gets a **synthetic** fare
   derived from its distance, so the screen can be developed offline.
+
+## Airline logos: pics.avs.io (Aviasales image CDN), fetched on the device only
+Code: `flightwall/data/logos.py` (`LogoCache`, `process_logo`). Checked on 2026-12-12 with 6 test requests.
+
+- **Source:** `https://pics.avs.io/al_square/64/64/{IATA}.png`. It is public (no token, no key) and
+  served via CloudFront with `Cache-Control: public, s-maxage=31536000`.
+  - Responses are `image/png` RGBA at any size requested in the path; `@2x` doubles it.
+  - The `al_square/` variant is an opaque light (#F2F3F7) square with the airline's tail or icon
+    mark. It is the right shape for 16×16.
+  - The plain variant (`/64/64/LX.png`) is a transparent wide wordmark, unreadable at 16 px.
+  - Unknown-looking codes (`ZZ`, `0Q`) also returned real logos, so I could not observe the
+    "unknown" answer. 4xx and non-image answers are treated as "no logo".
+- **Terms:** Travelpayouts offers airline logos to partners (help article "Airline logos by
+  Aviasales", https://support.travelpayouts.com/hc/en-us/articles/203956073). The documented URL is
+  `img.wway.io/pics/root/{IATA}@png?exar=1&rs=fit:W:H`; `pics.avs.io` is the CDN Aviasales uses.
+  The logos themselves are airline trademarks. The user decided this private DIY use is fine.
+  **No logo file is ever committed or bundled**: images are downloaded on the device and kept
+  only in `cache_dir()/logos/`, and tests use synthetic images. An alternative for square or
+  vector logos is Airhex (https://airhex.com), which is paid and needs a key.
+- **Caching:**
+  - one raw PNG per airline (`LX.png`), written once and atomically;
+  - "no logo" results are written as `LX.none` and retried after 30 days;
+  - at most 600 files; corrupt files are ignored, deleted and fetched again once.
+- **Rate:** at most 1 request per 4 s from one background worker, queue of at most 50. Requests
+  are made only for airlines of flights in range and for the airline of a displayed fare. Network
+  errors, 429 and 5xx cause a backoff (30 s, doubling up to 10 min).
+- **Processing for the LED panel (`process_logo`):**
+  1. Flood-fill the light background from the border to transparent, so white details inside the
+     logo survive. A coloured full-bleed tile is kept as a badge.
+  2. Crop to content and pad to a square.
+  3. Downscale with LANCZOS and threshold alpha at 50 %, so edges are hard.
+  4. Boost saturation by a factor of 1.25.
+  5. Cap the brightness: no channel above 80 %. If at least 35 % of the logo is near-white, those
+     pixels are capped at 55 %, so a white wordmark stays visible but dimmed (power budget).
+- **Emulator / `--fake-data`:** `FixtureTracker` draws procedural placeholder "tail fins"
+  (`placeholder_logo`), which are clearly not real logos and need no network.
 
 ## Fixtures (`tests/fixtures/`, recorded with `python tools/record_fixtures.py`)
 - `positions/adsbfi_zrh_{0..3}.json` and `adsblol_zrh_{0..3}.json` are four snapshots 15 s apart

@@ -24,7 +24,9 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import asdict, dataclass
+import math
+from dataclasses import asdict, dataclass, fields
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote_plus
@@ -42,6 +44,8 @@ API_URL = "https://api.travelpayouts.com/aviasales/v3/prices_for_dates"
 TOKEN_KEY = "travelpayouts"
 FARE_TTL = 24 * 3600
 NEG_TTL = 24 * 3600
+PARSE_NEG_TTL = 6 * 3600     # malformed answer: "no fare" for a shorter time
+KEY_PREFIX = "v2:"           # bump when the cached Fare shape changes
 MAX_PENDING = 50
 AUTH_BACKOFF_S = 3600.0
 
@@ -70,6 +74,74 @@ class Fare:
     def departure_date(self) -> str | None:
         return self.departure_at[:10] if self.departure_at else None
 
+    @property
+    def departure_ts(self) -> float | None:
+        """Departure as unix time (None if unknown/unparsable)."""
+        return _iso_ts(self.departure_at)
+
+    def departed(self, now: float | None = None) -> bool:
+        """True if the offer's departure time has passed (hide it then)."""
+        ts = self.departure_ts
+        return ts is not None and ts <= (time.time() if now is None else now)
+
+
+def _iso_ts(v: Any) -> float | None:
+    if not isinstance(v, str) or not v:
+        return None
+    try:
+        dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def _str(v: Any, upper: bool = False) -> str | None:
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        v = str(int(v)) if float(v).is_integer() else str(v)
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    return (v.upper() if upper else v) or None
+
+
+def _code(v: Any, pattern: re.Pattern) -> str | None:
+    """A code field (airport, airline, currency): only real strings matching the pattern."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip().upper()
+    return v if pattern.match(v) else None
+
+
+_AIRLINE = re.compile(r"^[A-Z0-9]{2}$")
+
+
+def _finite(v: Any) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    f = float(v)
+    return f if math.isfinite(f) else None
+
+
+_FARE_FIELDS = {f.name for f in fields(Fare)}
+
+
+def fare_from_dict(d: Any) -> Fare | None:
+    """Rebuild a cached Fare defensively (old/foreign cache entries -> None)."""
+    try:
+        if not isinstance(d, dict):
+            return None
+        kw = {k: v for k, v in d.items() if k in _FARE_FIELDS}
+        f = Fare(**kw)
+        if not (isinstance(f.origin, str) and isinstance(f.destination, str) and isinstance(f.currency, str)):
+            return None
+        if _finite(f.price) is None or _finite(f.found_at) is None:
+            return None
+        return f
+    except (TypeError, ValueError):
+        return None
+
 
 def search_url(origin_iata: str, dest_iata: str) -> str:
     """Plain public flight search link for a QR code (no affiliate marker).
@@ -82,30 +154,44 @@ def search_url(origin_iata: str, dest_iata: str) -> str:
 
 
 def parse_prices(body: Any, origin: str, destination: str, currency: str, found_at: float) -> Fare | None:
-    """prices_for_dates response -> cheapest Fare, or None if no offer."""
-    if not isinstance(body, dict) or not body.get("success"):
-        return None
+    """prices_for_dates response -> cheapest future Fare, or None if no usable offer.
+
+    Defensive: only str / finite numbers are accepted per field; rows with a
+    departure in the past (relative to found_at) are skipped. Raises
+    ValueError for a body that is not a successful prices answer at all.
+    """
+    if not isinstance(body, dict) or body.get("success") is not True:
+        raise ValueError("not a successful prices answer")
+    rows = body.get("data")
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        raise ValueError("'data' is not a list")
     best = None
-    for row in body.get("data") or []:
+    best_price = math.inf
+    for row in rows:
         if not isinstance(row, dict):
             continue
-        p = row.get("price")
-        if not isinstance(p, (int, float)) or isinstance(p, bool) or p <= 0:
+        p = _finite(row.get("price"))
+        if p is None or p <= 0 or p >= best_price:
             continue
-        if best is None or p < best["price"]:
-            best = row
+        dep = _str(row.get("departure_at"))
+        dep_ts = _iso_ts(dep)
+        if dep_ts is not None and dep_ts <= found_at:
+            continue  # already departed
+        best, best_price = row, p
     if best is None:
         return None
-    tr = best.get("transfers")
+    tr = _finite(best.get("transfers"))
     return Fare(
-        origin=(best.get("origin_airport") or origin).upper(),
-        destination=(best.get("destination_airport") or destination).upper(),
-        price=float(best["price"]),
-        currency=(body.get("currency") or currency).upper(),
-        airline=(best.get("airline") or None),
-        flight_number=str(best["flight_number"]) if best.get("flight_number") not in (None, "") else None,
-        departure_at=best.get("departure_at") or None,
-        transfers=int(tr) if isinstance(tr, (int, float)) and not isinstance(tr, bool) else None,
+        origin=_code(best.get("origin_airport"), _IATA) or origin,
+        destination=_code(best.get("destination_airport"), _IATA) or destination,
+        price=best_price,
+        currency=_code(body.get("currency"), _IATA) or currency,
+        airline=_code(best.get("airline"), _AIRLINE),
+        flight_number=_str(best.get("flight_number")),
+        departure_at=_str(best.get("departure_at")),
+        transfers=int(tr) if tr is not None and 0 <= tr < 10 else None,
         found_at=found_at,
     )
 
@@ -157,7 +243,7 @@ class FareFinder:
 
     @staticmethod
     def _key(o: str, d: str, cur: str) -> str:
-        return f"{o}-{d}-{cur}"
+        return f"{KEY_PREFIX}{o}-{d}-{cur}"
 
     # -- public, non-blocking -----------------------------------------------------
     def fare_for(self, origin_iata: str | None, dest_iata: str | None) -> Fare | None:
@@ -173,9 +259,15 @@ class FareFinder:
             key = self._key(o, d, cur)
             try:
                 v = self.cache.get(key)
-                return Fare(**v) if v else None
             except KeyError:
-                pass
+                v = KeyError
+            if v is not KeyError:
+                if v is None:
+                    return None                       # cached "no fare"
+                fare = fare_from_dict(v)
+                if fare is None:
+                    return None                       # unusable entry: treat as no fare until it expires
+                return None if fare.departed(self.clock()) else fare
             with self._cv:
                 k = (o, d, cur)
                 if k not in self._pending and len(self._pending) < MAX_PENDING:
@@ -237,9 +329,9 @@ class FareFinder:
                 return False
             k = next(iter(self._pending))
         token = self._token()
-        if not token:
+        if not token or not self.config.widgets.fare_finder:
             with self._cv:
-                self._pending.clear()
+                self._pending.clear()   # disabled: drop the queue, send nothing
             return False
         o, d, cur = k
         self._last_request = self.mono()
@@ -257,8 +349,17 @@ class FareFinder:
             self._backoff_until = self.mono() + delay
             log.warning("fare lookup %s-%s failed: %s (backing off %.0f s)", o, d, e, delay)
             return True
-        fare = parse_prices(body, o, d, cur, self.clock()) if body is not None else None
-        self.cache.set(self._key(o, d, cur), asdict(fare) if fare else None, FARE_TTL if fare else NEG_TTL)
+        ttl = NEG_TTL
+        fare = None
+        if body is not None:
+            try:
+                fare = parse_prices(body, o, d, cur, self.clock())
+            except Exception as e:  # malformed answer: no fare for a while, never a hot retry loop
+                self.failures += 1
+                self.last_error, self.last_error_at = f"fares: unexpected answer ({type(e).__name__})", self.clock()
+                log.warning("fare answer for %s-%s unusable: %s", o, d, type(e).__name__)
+                ttl = PARSE_NEG_TTL
+        self.cache.set(self._key(o, d, cur), asdict(fare) if fare else None, FARE_TTL if fare else ttl)
         with self._cv:
             self._pending.pop(k, None)
         self._errors_in_row = 0
@@ -270,10 +371,12 @@ class FareFinder:
         try:
             r = http_fetch(self.session, "GET", API_URL, params={
                 "origin": o, "destination": d, "currency": cur.lower(), "sorting": "price",
-                "limit": 1, "one_way": "true",
-            }, headers={"X-Access-Token": token})
+                "limit": 10, "one_way": "true",   # a few rows: past departures are skipped
+            }, headers={"X-Access-Token": token}, allow_redirects=False)  # token only to this host
         except requests.RequestException as e:
             raise _Transient(type(e).__name__) from None   # no URL/headers in the message
+        if 300 <= r.status_code < 400:
+            raise _Transient(f"unexpected redirect (HTTP {r.status_code})")
         if r.status_code in (401, 403):
             raise _AuthError(f"token rejected (HTTP {r.status_code})")
         if r.status_code == 429 or r.status_code >= 500:
@@ -283,6 +386,12 @@ class FareFinder:
         if r.status_code != 200:
             raise _Transient(f"HTTP {r.status_code}")
         try:
-            return r.json()
+            body = r.json()
         except ValueError:
-            return None
+            return {}            # -> parse error -> short negative cache
+        if isinstance(body, dict) and body.get("success") is False:
+            err = str(body.get("error") or "").replace(token, "***")[:80]
+            if re.search(r"token|auth|unauthori|forbidden|access", err, re.I):
+                raise _AuthError(f"token rejected ({err or 'success=false'})")
+            raise _Transient(f"API error ({err or 'success=false'})")
+        return body

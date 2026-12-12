@@ -4,10 +4,11 @@ Entries are stored as  key -> [expires_at, stored_at, value]  (wall-clock unix
 times, so they survive restarts) where value is any JSON-serialisable object,
 or None for a cached negative result ("unknown").
 
-Wall-clock steps: an entry whose stored_at lies in the future (the clock went
-back, e.g. before NTP sync on a Pi without RTC) counts as expired, so nothing
-can stay "fresh" for longer than its TTL plus a small slack. A forward jump
-simply expires entries.
+Wall-clock steps: an entry whose stored_at lies in the future (the clock is
+behind, e.g. before NTP sync on a Pi without RTC) is kept, with stored_at
+clamped to "now" and the same TTL from there; so it can never stay fresh for
+longer than its TTL counted from the moment we noticed. A forward jump simply
+expires entries.
 
 Writes happen only via maybe_flush() (at most every flush_interval seconds of
 monotonic time and only if something was added) and flush() at shutdown.
@@ -28,7 +29,6 @@ from ..config import atomic_write_text
 log = logging.getLogger(__name__)
 
 _MISSING = object()
-CLOCK_SLACK_S = 300.0
 
 
 class PersistentCache:
@@ -47,7 +47,13 @@ class PersistentCache:
 
     @staticmethod
     def _valid(e: list, now: float) -> bool:
-        return e[1] - CLOCK_SLACK_S <= now < e[0]
+        if e[1] > now:
+            # stored "in the future": clamp to now, keep the original TTL (in place,
+            # not a reason to rewrite the file)
+            ttl = e[0] - e[1]
+            e[1] = now
+            e[0] = now + ttl
+        return now < e[0]
 
     def _load(self) -> None:
         if not self.path or not self.path.exists():

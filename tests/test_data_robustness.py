@@ -120,14 +120,31 @@ def test_cache_entries_with_wall_jumps():
     c = PersistentCache(None, clock=wall, mono=mono)
     c.set("k", 1, ttl=DAY)
     wall.advance(-HOUR)
-    assert "k" not in c                       # stored "in the future" -> expired, never frozen
-    wall.advance(HOUR)
-    assert "k" in c
-    wall.advance(YEAR)
-    assert "k" not in c
+    assert "k" in c                           # stored "in the future": kept, clamped to now
+    wall.advance(DAY - 60)
+    assert "k" in c                           # TTL now counts from the clamp
+    wall.advance(120)
+    assert "k" not in c                       # ... and expires: never frozen
     c.set("k2", 2, ttl=DAY)
-    wall.advance(-YEAR)                       # would otherwise stay "fresh" for a year
+    wall.advance(-YEAR)                       # clock a year behind: still only one TTL
+    assert "k2" in c
+    wall.advance(DAY + 1)
     assert "k2" not in c
+    wall.advance(YEAR)
+    c.set("k3", 3, ttl=DAY)
+    wall.advance(YEAR)
+    assert "k3" not in c
+
+
+def test_cache_future_entries_kept_on_load(tmp_path):
+    wall, mono = clocks()
+    path = tmp_path / "c.json"
+    c = PersistentCache(path, clock=wall, mono=mono)
+    c.set("k", 1, ttl=DAY)
+    c.flush()
+    wall.advance(-3 * DAY)                    # reboot with the clock behind (no RTC yet)
+    c2 = PersistentCache(path, clock=wall, mono=mono)
+    assert c2.get("k") == 1
 
 
 @pytest.mark.parametrize("jump", [-HOUR, YEAR])
@@ -496,3 +513,19 @@ def test_anonymous_opensky_only_when_keyless_providers_fail():
         wall.advance(12)
     assert 0 < sky.calls <= 400 * 0.95
     assert sky.calls >= 300                   # paced over the day (~1 per 240 s)
+
+
+def test_http_no_redirects_with_credentials():
+    s = FakeSession(lambda *a: FakeResponse(200, {}))
+    H.fetch(s, "GET", "http://x", headers={"X-Access-Token": "t"})
+    H.fetch(s, "GET", "http://x", headers={"x-api-key": "k"})
+    H.fetch(s, "GET", "http://x", headers={"Authorization": "Bearer t"})
+    H.fetch(s, "GET", "http://x", headers={"Accept": "a"})
+    assert [c[2].get("allow_redirects") for c in s.calls] == [False, False, False, None]
+
+
+def test_provider_redirect_with_key_is_error():
+    s = FakeSession(lambda *a: FakeResponse(301, headers={"Location": "https://evil.example/"}))
+    with pytest.raises(P.ProviderError, match="301"):
+        P.AdsbLolProvider(s, api_key="k").fetch(1, 2, 3)
+    assert s.calls[0][2]["allow_redirects"] is False

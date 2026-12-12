@@ -12,6 +12,8 @@ Used by the renderer's --fake-data mode and by tests. No network access at all.
 * Fares: recorded Travelpayouts answers (travelpayouts_prices_*.json) for
   their routes; with demo_extras, every other route gets a SYNTHETIC fare
   derived from its great-circle distance, so the fares screen always has data.
+* Airline logos are procedural placeholders (logos.placeholder_logo), never
+  real logos and no network.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from ..models import Aircraft, AircraftInfo, Route
 from . import airports, geo
 from .adsbdb import parse_aircraft, parse_route
 from .fares import Fare, parse_prices
+from .logos import placeholder_logo
 from .providers import parse_readsb
 from .stats import DailyStats
 from .tracker import _FlightBuilder
@@ -57,6 +60,7 @@ class FixtureTracker(_FlightBuilder):
         self.daily = DailyStats(None, clock=clock, mono=mono)
         self._demo_extras = demo_extras
         self._fares: dict[tuple[str, str], Fare] = {}
+        self._logos: dict = {}
         self._load(demo_extras)
 
     # loading ------------------------------------------------------------------
@@ -97,7 +101,9 @@ class FixtureTracker(_FlightBuilder):
                 rows = body.get("data") or []
                 if rows:
                     o, d = rows[0]["origin_airport"], rows[0]["destination_airport"]
-                    fare = parse_prices(body, o, d, "CHF", self.clock())
+                    # found_at=0: keep recorded offers even if their date has passed;
+                    # they are re-dated into the future on lookup (demo data).
+                    fare = parse_prices(body, o, d, "CHF", 0.0)
                     if fare:
                         self._fares[(o, d)] = fare
             except Exception as e:
@@ -138,12 +144,26 @@ class FixtureTracker(_FlightBuilder):
     def _info_for(self, hex_):
         return self._infos.get(hex_.lower())
 
+    def airline_logo(self, iata, size=16):
+        """Procedural placeholder (NOT a real logo) so the emulator shows something."""
+        if not getattr(self.config.widgets, "airline_logos", True) or not iata:
+            return None
+        key = (iata.upper(), size)
+        img = self._logos.get(key)
+        if img is None:
+            img = self._logos[key] = placeholder_logo(iata.upper(), size)
+        return img
+
     def _fare_lookup(self, origin, dest):
         if not self.config.widgets.fare_finder:
             return None
         fare = self._fares.get((origin, dest))
-        if fare is not None or not self._demo_extras:
-            return fare
+        if fare is not None:
+            now = self.clock()
+            dep = time.strftime("%Y-%m-%dT%H:%M:00+00:00", time.gmtime(now + 21 * 86400))
+            return replace(fare, found_at=now, departure_at=dep if fare.departed(now) else fare.departure_at)
+        if not self._demo_extras:
+            return None
         a, b = airports.lookup(origin), airports.lookup(dest)
         if not (a and b and a.lat is not None and b.lat is not None):
             return None

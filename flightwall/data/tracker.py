@@ -8,6 +8,7 @@ Contract (docs/ARCHITECTURE.md):
     t.errors()           -> recent errors [{ts, msg}] (newest last, max 20)
     t.stats()            -> today's stats dict (see stats.DailyStats.snapshot)
     t.fare_for(flight)   -> fares.Fare | None (cached, non-blocking); t.fare_search_url(flight) -> str | None
+    t.logo_for(flight, size=16) / t.airline_logo(iata, size=16) -> PIL RGBA image | None (non-blocking)
     t.update_config(cfg); t.stop()
 
 Design notes
@@ -38,6 +39,7 @@ from ..models import Aircraft, AircraftInfo, Flight, Route
 from . import airports, geo
 from .adsbdb import AdsbdbClient
 from .fares import Fare, FareFinder, search_url
+from .logos import LogoCache
 from .providers import AllProvidersFailed, NothingDue, PositionProvider, ProviderChain, build_providers
 from .stats import DailyStats
 
@@ -252,6 +254,19 @@ class _FlightBuilder:
         codes = self._route_codes(flight)
         return self._fare_lookup(*codes) if codes else None
 
+    @staticmethod
+    def _airline_iata(flight: Flight) -> str | None:
+        al = flight.route.airline if flight.route else None
+        return al.iata if al and al.iata else None
+
+    def airline_logo(self, iata: str | None, size: int = 16):
+        """Processed RGBA logo (PIL image, size x size) or None; non-blocking. Do not modify it."""
+        return None
+
+    def logo_for(self, flight: Flight, size: int = 16):
+        """Logo of the flight's airline (see airline_logo)."""
+        return self.airline_logo(self._airline_iata(flight), size)
+
     def fare_search_url(self, flight: Flight) -> str | None:
         """Public flight-search link for a QR code (works without any token)."""
         codes = self._route_codes(flight)
@@ -286,6 +301,8 @@ class Tracker(_FlightBuilder):
         self.daily = DailyStats(self._cache_dir / "stats_today.json" if self._cache_dir else None,
                                 clock=clock, mono=mono)
         self.fares = FareFinder(config, self._cache_dir, session=session, clock=clock, mono=mono)
+        self.logos = LogoCache(config, self._cache_dir / "logos" if self._cache_dir else None,
+                               session=session, clock=clock, mono=mono)
         self._last_success_m: float | None = None   # monotonic time of last position fetch
         self._last_source: str | None = None
         self._stop_evt = threading.Event()
@@ -303,6 +320,7 @@ class Tracker(_FlightBuilder):
         self._stop_evt.clear()
         self.adsbdb.start()
         self.fares.start()
+        self.logos.start()
         self._thread = threading.Thread(target=self._run, name="tracker", daemon=True)
         self._thread.start()
 
@@ -311,7 +329,7 @@ class Tracker(_FlightBuilder):
         self._wake.set()
         if self._thread:
             self._thread.join(timeout=20)
-        for fn in (self.adsbdb.stop, self.fares.stop, self.daily.save, self.chain.save_state):
+        for fn in (self.adsbdb.stop, self.fares.stop, self.logos.stop, self.daily.save, self.chain.save_state):
             try:
                 fn()
             except Exception:
@@ -322,6 +340,7 @@ class Tracker(_FlightBuilder):
             old = self.config
             self.config = config
             self.fares.update_config(config)
+            self.logos.update_config(config)
             if self._fixed_providers is None and (
                     old.data.position_providers != config.data.position_providers
                     or old.data.opensky != config.data.opensky
@@ -354,6 +373,7 @@ class Tracker(_FlightBuilder):
         st = self.chain.status()
         st["adsbdb"] = self.adsbdb.status()
         st["fares"] = self.fares.status()
+        st["logos"] = self.logos.status()
         return st
 
     def stats(self) -> dict:
@@ -380,9 +400,13 @@ class Tracker(_FlightBuilder):
             self._invalidate()
         flights = self.flights()
         self.adsbdb.want((f.aircraft.callsign for f in flights), (f.aircraft.hex for f in flights))
+        codes = {self._airline_iata(f) for f in flights}
         if self.fares.enabled():
             for f in flights:      # prefetch fares only for routes of flights in range
-                self.fare_for(f)
+                fare = self.fare_for(f)
+                if fare and fare.airline:
+                    codes.add(fare.airline)
+        self.logos.want(c for c in codes if c)   # logos only for airlines seen in range
         self.daily.update(flights)
         log.debug("%s: %d aircraft, %d in range", source, len(aircraft), len(flights))
         return True
@@ -413,3 +437,6 @@ class Tracker(_FlightBuilder):
 
     def _fare_lookup(self, origin, dest):
         return self.fares.fare_for(origin, dest)
+
+    def airline_logo(self, iata, size=16):
+        return self.logos.logo_for(iata, size)

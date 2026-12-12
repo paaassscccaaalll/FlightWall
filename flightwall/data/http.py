@@ -19,6 +19,7 @@ USER_AGENT = "FlightWall/0.1 (+https://github.com/paaassscccaaalll/FlightWall)"
 TIMEOUT = (5, 15)          # (connect, per-read) seconds
 DEADLINE_S = 20.0          # overall wall time for one request incl. body
 MAX_BODY_BYTES = 4 * 1024 * 1024
+SENSITIVE_HEADERS = {"authorization", "x-access-token", "x-api-key"}
 
 
 def new_session() -> requests.Session:
@@ -34,6 +35,11 @@ def fetch(session, method: str, url: str, deadline_s: float = DEADLINE_S,
     deadline passes and requests.RequestException for other network errors."""
     t_end = time.monotonic() + deadline_s
     kw.setdefault("timeout", TIMEOUT)
+    if any(k.lower() in SENSITIVE_HEADERS for k in (kw.get("headers") or {})):
+        # requests only strips "Authorization" on cross-host redirects; custom key
+        # headers would be forwarded. Never follow redirects with credentials:
+        # the caller sees the 3xx status instead.
+        kw["allow_redirects"] = False
     r = getattr(session, method.lower())(url, stream=True, **kw)
     if not hasattr(r, "iter_content"):  # test doubles without streaming
         return r
