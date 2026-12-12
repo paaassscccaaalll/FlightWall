@@ -13,3 +13,4 @@ hotspot_password
 .env
 *.secret
 CLAUDE.md
+plan.md
