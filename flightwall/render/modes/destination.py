@@ -77,6 +77,10 @@ class DestinationScreen(Screen):
     def wants_display(self, ctx) -> bool:
         return self._data(ctx) is not None
 
+    def shown_flight(self, ctx):
+        p = pick(ctx)
+        return p[0] if p else None
+
     def update(self, ctx, t: float) -> None:
         d = self._data(ctx)
         self._key = d[0].aircraft.hex if d else None
@@ -94,13 +98,15 @@ class DestinationScreen(Screen):
         small = fonts.get("5x7")
         mid = fonts.get("7x13B")
         head = fonts.get("6x10")
+        large = ctx.large
+        label_f = small if large else tiny   # labels: 5x7 caps when large
 
         fno = fi.flight_number(f) or fi.identity(f)
         lead = f"{fno} {'FROM' if is_origin else 'TO'}"
-        draw.text(img, 2, 2, lead, tiny, pal.muted)
+        draw.text(img, 2, 2 if not large else 1, lead.upper(), label_f, pal.muted)
         code = fi.airport_code(ap)
         if code:
-            draw.text(img, W - 2, 2, code, tiny, pal.secondary, align="right")
+            draw.text(img, W - 2, 2 if not large else 1, code, label_f, pal.secondary, align="right")
         city = (ap.city or ap.name or code).upper()
         draw.Marquee(mid, W - 4, speed=16, pause=2.0).draw(img, 2, 9, city, pal.secondary, t)
 
@@ -110,21 +116,24 @@ class DestinationScreen(Screen):
         if off is not None and ctx.clock_ok:
             local = datetime.now(timezone.utc) + timedelta(seconds=off)
             hm, ampm = clock_strings(local, ctx.config.display.clock_24h)
-            draw.text(img, 2, y + 13, "LOCAL TIME", tiny, pal.muted)
+            draw.text(img, 2, y + 13, "LOCAL TIME", label_f, pal.muted)
             draw.big_digits(img, 2, y - 1, hm + (" " + ampm if ampm else ""), head, pal.primary, 1)
             home_off = ctx.now.astimezone().utcoffset() if ctx.now.tzinfo else datetime.now().astimezone().utcoffset()
             if home_off is not None:
                 diff_h = (off - home_off.total_seconds()) / 3600.0
                 if abs(diff_h) >= 0.5:
                     s = f"{diff_h:+.0f}H" if diff_h == int(diff_h) else f"{diff_h:+.1f}H"
-                    draw.text(img, 2 + head.width(hm) + 4, y + 1, s, small, draw.scale(pal.primary, 0.6))
+                    draw.text(img, 2 + head.width(hm) + 4, y + 1, s, small,
+                              draw.readable(draw.scale(pal.primary, 0.6)))
         temp, wcode, is_day = weather_fields(w)
         if temp is not None:
             tx = W - 2
             label = f"{temp:.0f}°C"
             tw = draw.text(img, tx, y, label, head, pal.secondary, align="right")
             draw.icon(img, tx - tw - 12, y, draw.weather_icon_name(wcode, is_day))
-            draw.text(img, W - 2, y + 13, "WEATHER", tiny, pal.muted, align="right")
+            draw.text(img, W - 2, y + 13, "WEATHER", label_f, pal.muted, align="right")
+        if large:
+            return   # the airport's full name is the least important line: dropped
         draw.hline(img, 2, W - 3, 50, pal.dim)
         country = (ap.country or "").upper()
         name = ap.name or ""

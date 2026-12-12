@@ -138,6 +138,10 @@ class FaresScreen(Screen):
     widget = "fare_finder"
     default_duration = 10.0
 
+    def shown_flight(self, ctx):
+        p = pick(ctx)
+        return p[0] if p else None
+
     def __init__(self) -> None:
         self._key: str | None = None
 
@@ -173,13 +177,20 @@ class FaresScreen(Screen):
         big = fonts.get("9x15B")
         digits = fonts.get("7x13B")
 
-        draw.text(img, 2, 2, "CHEAPEST SEAT", tiny, pal.muted)
         fno = fi.flight_number(f)
-        if fno:
+        if ctx.large:
+            # one 5x7 caps line; "on route" keeps it from reading as a seat on this aircraft
+            label = "CHEAPEST SEAT ON ROUTE"
+            if fno and small.width(f"CHEAPEST ON {fno.replace(' ', '')} ROUTE") <= W - 2:
+                label = f"CHEAPEST ON {fno.replace(' ', '')} ROUTE"
+            draw.text(img, W // 2, 1, label, small, pal.muted, align="center")
+        else:
+            draw.text(img, 2, 2, "CHEAPEST SEAT", tiny, pal.muted)
+        if fno and not ctx.large:
             # the price is for the route, not for the aircraft overhead: say so
             label = f"ROUTE OF {fno.replace(' ', '')}"
             if tiny.width(label) <= W - 2 - tiny.width("CHEAPEST SEAT") - 6 - 2:
-                draw.text(img, W - 2, 2, label, tiny, draw.scale(pal.primary, 0.6), align="right")
+                draw.text(img, W - 2, 2, label, tiny, draw.readable(draw.scale(pal.primary, 0.6)), align="right")
 
         # route, centred
         route_w = big.width(o) + 3 + 13 + 3 + big.width(d)
@@ -216,12 +227,15 @@ class FaresScreen(Screen):
             draw.text(img, x, cap_bottom - head.metrics.cap_top - head.metrics.cap_height, cur, head,
                       draw.scale(pal.accent, 0.7))
 
-        line, lf = detail_line(fare, [small, tiny], W - 4)
+        line, lf = detail_line(fare, [small] if ctx.large else [small, tiny], W - 4)
         if line:
             draw.text(img, W // 2, 46 if lf is small else 47, line, lf, pal.soft, align="center")
         # honest: cheapest ticket found in searches of the last ~48 h, not a live quote
-        draw.text(img, W // 2, 57, "ONE-WAY \u00b7 RECENT SEARCHES", tiny, draw.scale(pal.muted, 0.8),
-                  align="center")
+        if ctx.large:
+            draw.text(img, W // 2, H - small.height, "ONE-WAY \u00b7 RECENT SEARCHES", small, pal.muted,
+                      align="center")
+        else:
+            draw.text(img, W // 2, 57, "ONE-WAY \u00b7 RECENT SEARCHES", tiny, pal.muted, align="center")
 
     # ------------------------------------------------------------------ QR
     def _render_qr(self, img, t, ctx, f, url, o, d) -> None:
@@ -237,7 +251,11 @@ class FaresScreen(Screen):
         else:
             tw = W - 4
         x = 1 if qr is not None else 2
-        draw.text(img, x, 2, "CHEAPEST SEAT", tiny, pal.muted)
+        large = ctx.large
+        if large:
+            draw.text(img, x, 1, "FARES", small, pal.muted)
+        else:
+            draw.text(img, x, 2, "CHEAPEST SEAT", tiny, pal.muted)
         route_w = mid.width(o) + 3 + 11 + 3 + mid.width(d)
         if route_w <= tw:
             _route(img, x, 10, o, d, mid, pal.secondary, draw.scale(pal.secondary, 0.55))
@@ -248,10 +266,19 @@ class FaresScreen(Screen):
         dc = fi.airport_city(r.destination if r else None)
         cities = f"{oc} - {dc}" if (oc and dc) else (oc or dc)
         if cities:
-            draw.Marquee(tiny, tw, speed=14, pause=2.0).draw(img, x, 25, cities, draw.scale(pal.secondary, 0.62), t)
+            city_col = draw.readable(draw.scale(pal.secondary, 0.62))
+            if large:
+                draw.Marquee(small, tw, speed=14, pause=2.0).draw(img, x, 25, cities.upper(), city_col, t)
+            else:
+                draw.Marquee(tiny, tw, speed=14, pause=2.0).draw(img, x, 25, cities, city_col, t)
         if qr is not None:
-            draw.text(img, x, 37, "Scan for", small, pal.soft)
-            draw.text(img, x, 46, "fares", small, pal.soft)
-            draw.text(img, x, H - 7, "with phone", tiny, pal.muted)
+            if large:
+                draw.text(img, x, 36, "SCAN FOR", small, pal.soft)
+                draw.text(img, x, 45, "PRICES", small, pal.soft)
+                draw.text(img, x, 54, "BY PHONE", small, pal.muted)
+            else:
+                draw.text(img, x, 37, "Scan for", small, pal.soft)
+                draw.text(img, x, 46, "fares", small, pal.soft)
+                draw.text(img, x, H - 7, "with phone", tiny, pal.muted)
         else:
-            draw.text(img, x, 40, "No price known yet", small, pal.soft)
+            draw.text(img, x, 40, "NO PRICE KNOWN YET" if large else "No price known yet", small, pal.soft)

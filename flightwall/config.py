@@ -87,6 +87,8 @@ class Display(_M):
     units: Literal["metric", "imperial", "aviation"] = "aviation"
     brightness: int = Field(50, ge=1, le=BRIGHTNESS_HARD_MAX)
     clock_24h: bool = True
+    # bigger, upper-case text for reading from across the room (off = denser layouts)
+    large_text: bool = True
     boot_info_seconds: int = Field(30, ge=0, le=300)  # IP + QR screen on boot / IP change
     night: NightMode = Field(default_factory=NightMode)
     theme: Theme = Field(default_factory=Theme)

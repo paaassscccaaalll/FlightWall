@@ -69,6 +69,9 @@ class RareAlertScreen(Screen):
     def wants_display(self, ctx) -> bool:
         return ctx.alert_flight is not None
 
+    def shown_flight(self, ctx):
+        return ctx.alert_flight
+
     def content_key(self) -> str | None:
         return "rare"
 
@@ -112,7 +115,8 @@ class RareAlertScreen(Screen):
             model = fi.type_long(f) or fi.identity(f)
             draw.Marquee(head, W - 4, speed=16).draw(img, 2, 22, model, draw.scale(pal.secondary, a), t - 1.6,
                                                     align="center")
-            draw.text(img, W // 2, 36, draw.fit(_subline(f), small, W - 4), small, draw.scale(pal.soft, a),
+            sub = _subline(f).upper() if ctx.large else _subline(f)
+            draw.text(img, W // 2, 36, draw.fit(sub, small, W - 4), small, draw.scale(pal.soft, a),
                       align="center")
             u = ctx.units
             info = "  ".join(s for s in (
@@ -131,6 +135,9 @@ class EmergencyScreen(Screen):
 
     def wants_display(self, ctx) -> bool:
         return ctx.alert_flight is not None
+
+    def shown_flight(self, ctx):
+        return ctx.alert_flight
 
     def content_key(self) -> str | None:
         return "emergency"
@@ -153,7 +160,8 @@ class EmergencyScreen(Screen):
 
         sq = f.aircraft.squawk or "7700"
         draw.text(img, W // 2, 3, f"SQUAWK {sq}", big, pal.alert, align="center")
-        draw.text(img, W // 2, 19, fi.squawk_meaning(sq), tiny, draw.scale(pal.alert, 0.75), align="center")
+        draw.text(img, W // 2, 19, fi.squawk_meaning(sq), small if ctx.large else tiny,
+                  draw.scale(pal.alert, 0.75), align="center")
         ident = fi.flight_number(f) or fi.identity(f)
         names = fi.airline_name_candidates(f)
         line = draw.first_fitting([f"{n} {ident}" for n in names] + [ident], head, W - 6)
@@ -162,6 +170,8 @@ class EmergencyScreen(Screen):
         o = fi.airport_code(r.origin if r else None)
         d = fi.airport_code(r.destination if r else None)
         second = f"{o or '?'} > {d or '?'}" if (o or d) else (fi.type_long(f) or fi.registration(f))
+        if ctx.large:
+            second = second.upper()
         draw.text(img, W // 2, 40, draw.fit(second, small, W - 6), small, pal.secondary, align="center")
         u = ctx.units
         info = "  ".join(s for s in (

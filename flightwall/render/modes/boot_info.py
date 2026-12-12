@@ -66,6 +66,23 @@ def setup_url(ip: str) -> str:
     return f"HTTP://{ip}/"
 
 
+def wrap2(s: str, font, w: int) -> list[str]:
+    """Split a (case-sensitive, never altered) name into at most two lines that fit w,
+    preferably after '-', '_', '.' or a space; one line (it will scroll) if impossible."""
+    if not s or font.width(s) <= w:
+        return [s]
+    best = None
+    for i in range(1, len(s)):
+        a, b = s[:i], s[i:]
+        if font.width(a) > w:
+            break
+        if font.width(b) <= w:
+            score = (0 if (s[i - 1] in "-_. " or s[i] in "-_. ") else 1, abs(len(a) - len(b)))
+            if best is None or score < best[0]:
+                best = (score, a.rstrip(" "), b.lstrip(" "))
+    return [best[1], best[2]] if best else [s]
+
+
 @register
 class BootInfoScreen(Screen):
     id = "boot_info"
@@ -84,6 +101,37 @@ class BootInfoScreen(Screen):
         small = fonts.get("5x7")
         tiny = fonts.get("4x6")
         hs_ssid = net.hotspot_ssid or ctx.config.network.hotspot_ssid
+        large = ctx.large
+        if large:
+            # labels in 5x7 caps; names/addresses in 6x10 (SSID and password are
+            # case-sensitive, so never upper-cased; they scroll if too long)
+            if net.hotspot:
+                pw = net.hotspot_password or ""
+                qr = qr_mask(wifi_qr(hs_ssid, pw))
+                tw = W - qr.width - 2
+                ssid_lines = [(part, title, pal.secondary) for part in wrap2(hs_ssid, title, tw)]
+                lines = [("JOIN WIFI:", small, pal.muted), *ssid_lines,
+                         ("PASSWORD:", small, pal.muted), (pw, title, pal.primary)]
+                hint = "OR SCAN CODE"
+            elif net.ip:
+                qr = qr_mask(setup_url(net.ip))
+                lines = [("SETUP PAGE:", small, pal.muted), (f"{net.hostname}.local", title, pal.secondary),
+                         (net.ip, title, pal.secondary)]
+                hint = "SCAN WITH PHONE"
+            else:
+                qr, lines, hint = None, [], ""
+            if qr is None:
+                draw.text(img, W // 2, 3, "FlightWall", title, pal.primary, align="center")
+                if net.mode == "connecting":
+                    msg = [("Connecting to WiFi", title, pal.secondary), ("IF SLOW, SETUP WIFI:", small, pal.muted),
+                           (hs_ssid, title, pal.secondary)]
+                else:
+                    msg = [("No WiFi connection", title, pal.alert), ("SETUP WIFI SOON:", small, pal.muted),
+                           (hs_ssid, title, pal.secondary)]
+                self._render_offline(img, t, ctx, msg)
+                return
+            self._render_qr(img, t, ctx, qr, lines, hint, small)
+            return
 
         if net.hotspot:
             pw = net.hotspot_password or ""
@@ -121,22 +169,37 @@ class BootInfoScreen(Screen):
                        ("Setup WiFi will be:", tiny, pal.muted),
                        (hs_ssid, small, pal.secondary),
                        ("starting soon", tiny, pal.muted)]
-            y = 17
-            for s_, f, c in msg:
-                draw.text(img, W // 2, y, draw.fit(s_, f, W - 4), f, c, align="center")
-                y += f.height + 3
-            k = int(t * 3) % 4   # "working" dots
-            for i in range(3):
-                c = pal.primary if i < k else pal.dim
-                img.paste(c, (W // 2 - 5 + i * 4, 59, W // 2 - 3 + i * 4, 61))
+            self._render_offline(img, t, ctx, msg)
             return
 
         if net.hotspot:
-            # QR flush right, text from x=1: 64 px, so the default SSID fits in 4x6 without scrolling
+            lines[1] = (hs_ssid, next((f for f in (small, tiny) if f.width(hs_ssid) <= W - qr.width - 2), tiny),
+                        pal.secondary)
+        self._render_qr(img, t, ctx, qr, lines, hint, tiny)
+
+    def _render_offline(self, img, t, ctx, msg) -> None:
+        pal = ctx.palette
+        y = 17
+        for s_, f, c in msg:
+            if f.width(s_) <= W - 4:
+                draw.text(img, W // 2, y, s_, f, c, align="center")
+            else:
+                draw.Marquee(f, W - 4, speed=14, pause=2.0).draw(img, 2, y, s_, c, t)
+            y += f.height + 3
+        k = int(t * 3) % 4   # "working" dots
+        for i in range(3):
+            c = pal.primary if i < k else pal.dim
+            img.paste(c, (W // 2 - 5 + i * 4, 59, W // 2 - 3 + i * 4, 61))
+
+    def _render_qr(self, img, t, ctx, qr, lines, hint, hint_font) -> None:
+        pal = ctx.palette
+        net = ctx.net
+        title = fonts.get("6x10")
+        if net.hotspot:
+            # QR flush right, text from x=1 (64 px)
             qx, tx = W - qr.width, 1
             tw = qx - 2
             y = 4
-            lines[1] = (hs_ssid, next((f for f in (small, tiny) if f.width(hs_ssid) <= tw), tiny), pal.secondary)
         else:
             qx, tx = W - qr.width - 2, 2
             tw = qx - 4
@@ -144,8 +207,17 @@ class BootInfoScreen(Screen):
             y = 17
         qy = (H - qr.height) // 2
         img.paste(QR_LIGHT, (qx, qy), qr)
+        compact = len(lines) > 4          # wrapped SSID: tighter spacing to keep it all
+        if compact:
+            y = 1
+        prev_c = None
         for s_, f, c in lines:
+            if compact and c == prev_c and f.height > 7:
+                y -= 2                        # second half of a wrapped name: no gap
             if s_:
                 draw.Marquee(f, tw, speed=14, pause=2.0).draw(img, tx, y, s_, c, t)
-            y += f.height + (3 if f is not tiny else 2)
-        draw.text(img, tx, H - 8, draw.fit(hint, tiny, tw), tiny, pal.muted)
+            y += f.height + (2 if compact else (3 if f.height > 6 else 2))
+            prev_c = c
+        if hint and hint_font.width(hint) > tw and hint == "SCAN WITH PHONE":
+            hint = "SCAN CODE"
+        draw.text(img, tx, H - 1 - hint_font.height, draw.fit(hint, hint_font, tw), hint_font, pal.muted)

@@ -98,6 +98,9 @@ class StatsScreen(Screen):
         small = fonts.get("5x7")
         tiny = fonts.get("4x6")
         n = flights_today(ctx.stats) or 0
+        if ctx.large:
+            self._render_large(img, ctx, n)
+            return
         draw.icon(img, 2, 2, "plane", tint=draw.scale(pal.primary, 0.9))
         draw.text(img, 14, 2, "TODAY", head, pal.primary)
         draw.text(img, W - 2, 2, f"{n}", head, pal.accent, align="right")
@@ -110,3 +113,24 @@ class StatsScreen(Screen):
             lx = 2 + 44
             draw.text(img, lx, y, draw.fit(who, small, W - 2 - small.width(val) - 4 - lx), small, pal.secondary)
             y += 11
+
+    def _render_large(self, img: Image.Image, ctx, n: int) -> None:
+        """Header '137 FLIGHTS' + up to 4 rows; names and values in 6x10, labels 5x7 caps."""
+        pal = ctx.palette
+        head = fonts.get("6x10")
+        small = fonts.get("5x7")
+        draw.icon(img, 2, 2, "plane", tint=draw.scale(pal.primary, 0.9))
+        draw.text(img, 14, 2, "TODAY", head, pal.primary)
+        count = f"{n}"
+        x = draw.text(img, W - 2, 2, count, head, pal.accent, align="right")
+        if head.width("TODAY") + 14 + 6 + small.width("FLIGHTS") + 3 + x <= W - 2:
+            draw.text(img, W - 2 - x - 3, 4, "FLIGHTS", small, pal.muted, align="right")
+        draw.hline(img, 2, W - 3, 13, pal.dim)
+        rows = stat_rows(ctx.stats, ctx.units)[:4]
+        lx = 2 + small.width("FURTHEST") + 4
+        y = 16
+        for label, who, val in rows:
+            draw.text(img, 2, y + 2, label, small, pal.muted)
+            vw = draw.text(img, W - 2, y, val, head, pal.accent, align="right")
+            draw.text(img, lx, y, draw.fit(who, head, W - 2 - vw - 4 - lx), head, pal.secondary)
+            y += 12

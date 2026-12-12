@@ -39,6 +39,31 @@ def mix(a: Color, b: Color, f: float) -> Color:
     return (int(a[0] + (b[0] - a[0]) * f), int(a[1] + (b[1] - a[1]) * f), int(a[2] + (b[2] - a[2]) * f))
 
 
+TEXT_MIN_LUM = 144   # ~#909090: dimmer text is hard to read on the LED panel at 50 % brightness
+
+
+def luminance(c: Color) -> float:
+    return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+
+
+def readable(c: Color, min_lum: float = TEXT_MIN_LUM) -> Color:
+    """Brighten a text colour (keeping its hue) until it reaches min_lum; dark blues
+    that cannot get there by scaling are mixed towards white."""
+    lum = luminance(c)
+    if lum >= min_lum:
+        return c
+    mx = max(c)
+    if mx <= 0:
+        return (int(min_lum),) * 3
+    k = min(min_lum / max(lum, 1e-6), 255.0 / mx)
+    out = scale(c, k)
+    lum2 = luminance(out)
+    if lum2 + 0.5 < min_lum:
+        f = (min_lum - lum2) / max(1e-6, 255.0 - lum2)
+        out = mix(out, (255, 255, 255), f)
+    return out
+
+
 def hsv(h: float, s: float, v: float) -> Color:
     r, g, b = colorsys.hsv_to_rgb((h % 360) / 360.0, s, v)
     return (int(r * 255), int(g * 255), int(b * 255))

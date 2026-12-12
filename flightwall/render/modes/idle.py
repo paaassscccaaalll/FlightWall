@@ -56,13 +56,14 @@ class IdleScreen(Screen):
         if ampm:
             cap_bottom = y + (clock_font.metrics.cap_top + clock_font.metrics.cap_height) * scale
             draw.text(img, x + cw + 3, cap_bottom - small.metrics.cap_height - small.metrics.cap_top,
-                      ampm, small, draw.scale(pal.primary, 0.7))
+                      ampm, small, draw.readable(draw.scale(pal.primary, 0.7)))
 
         # ---- date --------------------------------------------------------
         if ctx.clock_ok:
             draw.text(img, W // 2, 28, date_string(now), head, pal.soft, align="center")
         else:
-            draw.text(img, W // 2, 30, "waiting for time sync", small, pal.muted, align="center")
+            msg = "WAITING FOR TIME SYNC" if ctx.large else "waiting for time sync"
+            draw.text(img, W // 2, 30, msg, small, pal.muted, align="center")
 
         # ---- bottom row: weather (left), flights today (right) -----------
         row_y = 47
@@ -82,9 +83,12 @@ class IdleScreen(Screen):
                 tw = head.width(label)
                 draw.text(img, x_r, row_y - 2, label, head, pal.accent, align="right")
                 draw.icon(img, x_r - tw - 12, row_y - 1, "plane", tint=draw.scale(pal.accent, 0.8))
-                draw.text(img, x_r, row_y + 9, "TODAY", fonts.get("4x6"), pal.muted, align="right")
+                draw.text(img, x_r, row_y + 9, "TODAY", small if ctx.large else fonts.get("4x6"), pal.muted,
+                          align="right")
             else:
                 msg = f"{n} flight{'s' if n != 1 else ''} today"
+                if ctx.large:
+                    msg = msg.upper()
                 tw = small.width(msg)
                 x0 = (W - tw - 12) // 2
                 draw.icon(img, x0, row_y, "plane", tint=draw.scale(pal.accent, 0.8))

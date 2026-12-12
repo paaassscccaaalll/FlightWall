@@ -51,6 +51,10 @@ class Screen:
     def content_key(self) -> str | None:
         return None
 
+    def shown_flight(self, ctx: "RenderContext"):
+        """The flight this screen is showing right now (for status.json), if any."""
+        return None
+
     def render(self, img: Image.Image, t: float, ctx: "RenderContext") -> None:
         raise NotImplementedError
 

@@ -122,6 +122,7 @@ class Renderer:
         self._render_failures = 0
         self._data: tuple[list, dict, bool] = ([], {}, False)
         self._fares: dict = {}
+        self._current: tuple = ("boot_info", None)   # (screen id, flight shown) of the last frame
         self._logos: dict = {}
         self._logo_prep: dict[int, tuple] = {}   # id(source image) -> (source, draw.Logo | None)
         self._data_at = -1e9
@@ -338,6 +339,11 @@ class Renderer:
             scr = sel.screen
             scr.update(ctx, sel.t)
             self.mode = scr.id
+            try:
+                shown = scr.shown_flight(ctx)
+            except Exception:
+                shown = None
+            self._current = (scr.id, shown)
             img = Image.new("RGB", size)
             scr.render(img, sel.t, ctx)
             key = (scr.id, scr.content_key())
@@ -381,6 +387,18 @@ class Renderer:
             pass
         return img
 
+    def _current_status(self) -> dict:
+        """What the panel actually shows right now: screen id + that screen's flight."""
+        screen, f = self._current
+        out: dict = {"screen": screen, "hex": None, "flight": None}
+        if f is not None:
+            try:
+                out["flight"] = _flight_summary(f)
+                out["hex"] = f.aircraft.hex
+            except Exception:
+                pass
+        return out
+
     def write_status(self) -> None:
         flights = self._data[0]
         status = {
@@ -389,6 +407,7 @@ class Renderer:
             "online": bool(self._data[2]), "clock_synced": self.clock.ok(),
             "aircraft_in_range": len(flights),
             "flights": [_flight_summary(f) for f in flights[:30]],
+            "current": self._current_status(),
             "night": self.clock.ok() and is_night(self.cfg, datetime.now()), "brightness": self.brightness,
             "net": {"ip": self.net.ip, "mode": self.net.mode, "hostname": self.net.hostname},
         }

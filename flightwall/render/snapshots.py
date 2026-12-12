@@ -3,7 +3,8 @@
     python -m flightwall.render.snapshots [OUT_DIR] [--scale 6]
 
 Writes <name>.png (128x64) and <name>@6x.png (nearest-neighbour) to
-var/snapshots by default (gitignored), plus contact_sheet@4x.png.
+var/snapshots by default (gitignored), plus contact_sheet.png (large text) and
+contact_sheet_dense.png (display.large_text off; single shots in dense/).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 from .. import paths
-from ..config import Config
+from ..config import Config as _Config
 from . import samples
 from .context import NetInfo, Palette, RenderContext
 from .modes import create_all
@@ -45,7 +46,21 @@ def _ctx(cfg: Config, flights, **kw) -> RenderContext:
 
 
 def render_all(out: Path, scale: int = 6) -> list[Path]:
+    """Large-text screens to OUT (contact_sheet.png), the dense layouts
+    (display.large_text off) to OUT/dense (contact_sheet_dense.png in OUT)."""
+    written = _render_set(out, scale, large=True, sheet_path=out / "contact_sheet.png")
+    written += _render_set(out / "dense", scale, large=False, sheet_path=out / "contact_sheet_dense.png")
+    return written
+
+
+def _render_set(out: Path, scale: int, large: bool, sheet_path: Path) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
+
+    def Config() -> _Config:   # noqa: N802 - every config of this set shares the text size
+        c = _Config()
+        c.display.large_text = large
+        return c
+
     cfg = Config()
     screens = create_all()
     shots: list[tuple[str, Image.Image]] = []
@@ -150,7 +165,7 @@ def render_all(out: Path, scale: int = 6) -> list[Path]:
     for i, (_, img) in enumerate(shots):
         sheet.paste(img.resize((128 * s, 64 * s), Image.NEAREST),
                     ((i % cols) * (128 * s + gap), (i // cols) * (64 * s + gap)))
-    sheet.save(out / "contact_sheet.png")
+    sheet.save(sheet_path)
     return written
 
 
@@ -162,6 +177,7 @@ def main(argv=None) -> int:
     for f in render_all(a.out, a.scale):
         print(f)
     print(a.out / "contact_sheet.png")
+    print(a.out / "contact_sheet_dense.png")
     return 0
 
 

@@ -90,7 +90,7 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
         reg = fi.registration(f)
         draw.text(img, x, head_y, draw.fit(ident, head, W - 4 - x), head, pal.primary)
         if reg and x + head.width(ident) + 8 + head.width(reg) < W:
-            draw.text(img, W - 2, head_y, reg, head, draw.scale(pal.primary, 0.72), align="right")
+            draw.text(img, W - 2, head_y, reg, head, draw.readable(draw.scale(pal.primary, 0.72)), align="right")
         reg_in_header = True
     elif names:
         right_w = head.width(fno) + 5 if fno else 0
@@ -98,20 +98,22 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
         name = draw.first_fitting(names, head, avail)
         draw.text(img, x, head_y, name, head, pal.primary)
         if fno:
-            draw.text(img, W - 2, head_y, fno, head, draw.scale(pal.primary, 0.72), align="right")
+            draw.text(img, W - 2, head_y, fno, head, draw.readable(draw.scale(pal.primary, 0.72)), align="right")
     else:
         # no airline: call it by callsign/registration
         ident = fi.identity(f)
         reg = fi.registration(f)
         draw.text(img, x, head_y, draw.fit(ident, head, W - 4 - x), head, pal.primary)
         if reg and reg.replace("-", "") != ident.replace("-", "") and x + head.width(ident) + 8 + head.width(reg) < W:
-            draw.text(img, W - 2, head_y, reg, head, draw.scale(pal.primary, 0.72), align="right")
+            draw.text(img, W - 2, head_y, reg, head, draw.readable(draw.scale(pal.primary, 0.72)), align="right")
 
     # ---- route (big) -----------------------------------------------------
     route_y = 14 - big.metrics.cap_top + 1  # caps occupy rows 15..24
     cap_mid = route_y + big.metrics.cap_top + big.metrics.cap_height // 2
     city_y = 29
     small = F["small"]
+    large = getattr(ctx, "large", False)
+    city_col = draw.readable(draw.scale(pal.secondary, 0.62))
     if o_code or d_code:
         xo = indent
         w1 = draw.text(img, xo, route_y, o_code or "???", big, pal.secondary if o_code else pal.muted)
@@ -123,7 +125,7 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
         cities = f"{oc} - {dc}" if (oc and dc) else (oc or dc)
         if cities:
             draw.Marquee(small, W - 4, speed=16, pause=2.5).draw(
-                img, 2, city_y, cities, draw.scale(pal.secondary, 0.62), t)
+                img, 2, city_y, cities.upper() if large else cities, city_col, t)
     else:
         # no route known: show what the aircraft is instead
         mid = F["mid"]
@@ -132,7 +134,8 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
             draw.Marquee(mid, icon_x - 2 - indent, speed=16, pause=2.5).draw(
                 img, indent, 14 - mid.metrics.cap_top + 1, label, pal.secondary, t)
         sub = (f.info.operator if f.info and f.info.operator else "") or "Route unknown"
-        draw.Marquee(small, W - 4, speed=16, pause=2.5).draw(img, 2, city_y, sub, draw.scale(pal.secondary, 0.62), t)
+        draw.Marquee(small, W - 4, speed=16, pause=2.5).draw(
+            img, 2, city_y, sub.upper() if large else sub, city_col, t)
 
     # ---- heading icon ---------------------------------------------------
     trk = f.aircraft.track_deg
@@ -184,11 +187,16 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
     if emergency:
         sq = ac.squawk or "7700"
         reg = f"SQUAWK {sq}"
-    if reg:
-        draw.text(img, 2, foot_y, reg, tiny, pal.alert if emergency else pal.muted)
-    if model and model != tcode:
-        left = 2 + (tiny.width(reg) + 6 if reg else 0)
-        draw.text(img, W - 2, foot_y, draw.fit(model, tiny, W - 2 - left), tiny, pal.muted, align="right")
+    model = model if model and model != tcode else ""
+    if large:
+        # one 5x7 upper-case line: registration left, model right; alternate if both don't fit
+        _footer_large(img, small, reg, model.upper(), pal.alert if emergency else pal.muted, pal.muted, t)
+    else:
+        if reg:
+            draw.text(img, 2, foot_y, reg, tiny, pal.alert if emergency else pal.muted)
+        if model:
+            left = 2 + (tiny.width(reg) + 6 if reg else 0)
+            draw.text(img, W - 2, foot_y, draw.fit(model, tiny, W - 2 - left), tiny, pal.muted, align="right")
     if count > 1:
         draw.progress_dots(img, W // 2, 61, count, index, draw.scale(pal.primary, 0.85), pal.dim, gap=4)
 
@@ -200,6 +208,25 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
         draw.hline(img, 0, W - 1, 63, c)
         draw.vline(img, 0, 0, 63, c)
         draw.vline(img, W - 1, 0, 63, c)
+
+
+FOOT_Y_LARGE = 51
+ALTERNATE_S = 3.0
+
+
+def _footer_large(img, font, reg: str, model: str, reg_col, model_col, t: float) -> None:
+    y = FOOT_Y_LARGE
+    if reg and model and font.width(reg) + 6 + font.width(model) > W - 4:
+        # not enough room for both: show them in turn
+        if int(t // ALTERNATE_S) % 2:
+            reg = ""
+        else:
+            model = ""
+    if reg:
+        draw.text(img, 2, y, draw.fit(reg, font, W - 4), font, reg_col)
+    if model:
+        left = 2 + (font.width(reg) + 6 if reg else 0)
+        draw.text(img, W - 2, y, draw.fit(model, font, W - 2 - left), font, model_col, align="right")
 
 
 @register
@@ -251,6 +278,9 @@ class OverheadScreen(Screen):
             i = (hexes.index(self._hex) + 1) % len(hexes)
             self._hex, self._since = hexes[i], ctx.mono
         self._idx = hexes.index(self._hex)
+
+    def shown_flight(self, ctx) -> Flight | None:
+        return self.current(ctx)
 
     def current(self, ctx) -> Flight | None:
         for f in ctx.flights:

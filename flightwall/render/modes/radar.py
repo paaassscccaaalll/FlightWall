@@ -105,16 +105,17 @@ def _vec(x: int, y: int, deg: float, length: float, x_max: float | None = None) 
     return int(round(x + dx)), int(round(y + dy))
 
 
-def north_label_xy(up_deg: float) -> tuple[int, int]:
-    """Centre of the 'N' letter: R-5 from home, clear of the rim tick and of the 2/3 ring."""
-    return _vec(CX, CY, -up_deg, R - 5)
+def north_label_xy(up_deg: float, large: bool = False) -> tuple[int, int]:
+    """Centre of the 'N' letter: R-5 from home (R-6 for the taller 5x7 letter), clear
+    of the rim tick and of the 2/3 ring."""
+    return _vec(CX, CY, -up_deg, R - (6 if large else 5))
 
 
 # ------------------------------------------------------------------ cached layers
 
 @lru_cache(maxsize=8)
 def _static_layer(radius_km: float, up_deg: int, unit_sys: str, ring_col: tuple, rim_col: tuple,
-                  north_col: tuple, label_col: tuple) -> Image.Image:
+                  north_col: tuple, label_col: tuple, large: bool = False) -> Image.Image:
     img = Image.new("RGB", (W, H))
     d = ImageDraw.Draw(img)
     for k, col in ((1, ring_col), (2, ring_col)):
@@ -129,12 +130,17 @@ def _static_layer(radius_km: float, up_deg: int, unit_sys: str, ring_col: tuple,
     nx, ny = _vec(CX, CY, -up_deg, R)
     nx2, ny2 = _vec(CX, CY, -up_deg, R - 2)
     d.line((nx, ny, nx2, ny2), fill=north_col)
-    tf = fonts.get("tom-thumb")
-    lx, ly = north_label_xy(up_deg)
-    draw.text(img, lx - 1, ly - 2, "N", tf, north_col)
-    # range label (outer ring) in the bottom-left corner, outside the circle
+    tf = fonts.get("5x7" if large else "tom-thumb")
+    lx, ly = north_label_xy(up_deg, large)
+    m = tf.metrics
+    draw.text(img, lx - tf.width("N") // 2, ly - m.cap_top - m.cap_height // 2, "N", tf, north_col)
+    # range label (outer ring) in the bottom-left corner; in 5x7 it touches the rim,
+    # so it gets a black backing
     label = range_label(radius_km, unit_sys)
-    draw.text(img, 0, H - 6, label, fonts.get("4x6"), label_col)
+    lf = fonts.get("5x7" if large else "4x6")
+    if large:
+        img.paste((0, 0, 0), (0, H - lf.height - 1, lf.width(label) + 1, H))
+    draw.text(img, 0, H - lf.height, label, lf, label_col)
     return img
 
 
@@ -297,6 +303,9 @@ class RadarScreen(Screen):
                 self._hist_at.pop(h, None)
                 self.history.pop(h, None)
 
+    def shown_flight(self, ctx) -> Flight | None:
+        return self.selected(ctx)
+
     def selected(self, ctx) -> Flight | None:
         if self._hex is None:
             return None
@@ -312,7 +321,7 @@ class RadarScreen(Screen):
         up, radius = fr.up, fr.radius
         phosphor = pal.accent
         static = _static_layer(radius, up, ctx.units, (24, 34, 28),
-                               draw.scale(phosphor, 0.28), draw.scale(pal.muted, 1.2), draw.scale(pal.muted, 0.9))
+                               draw.scale(phosphor, 0.28), draw.scale(pal.muted, 1.2), pal.muted, ctx.large)
         img.paste(static, (0, 0))
 
         # sweep (screen angle; clockwise from up)
@@ -345,8 +354,9 @@ class RadarScreen(Screen):
             self._draw_selected(img, ctx, sel, radius, up, t)
             self._draw_text(img, ctx, sel)
         elif not ctx.flights:
-            draw.text(img, TEXT_X + 31, 24, "no aircraft", fonts.get("5x7"), pal.muted, align="center")
-            draw.text(img, TEXT_X + 31, 34, "in range", fonts.get("5x7"), pal.muted, align="center")
+            a, b = ("NO AIRCRAFT", "IN RANGE") if ctx.large else ("no aircraft", "in range")
+            draw.text(img, TEXT_X + 31, 24, a, fonts.get("5x7"), pal.muted, align="center")
+            draw.text(img, TEXT_X + 31, 34, b, fonts.get("5x7"), pal.muted, align="center")
 
         if not ctx.online:
             draw.offline_dot(img, t)
@@ -405,6 +415,8 @@ class RadarScreen(Screen):
         else:
             line2, c2 = (fi.type_long(f) or (f.info.operator if f.info and f.info.operator else "")), pal.secondary
         if line2:
+            if ctx.large:
+                line2 = line2.upper()
             draw.Marquee(small, W - 1 - x2, speed=14, pause=2.0).draw(img, x2, 15, line2, c2, ctx.mono)
         # altitude (+ trend), speed, direction + distance
         ac = f.aircraft
@@ -429,7 +441,10 @@ class RadarScreen(Screen):
             draw.text(img, x, 46, where, small, pal.soft)
         tc = fi.type_label(f)
         if tc:
-            draw.text(img, W - 1, 57, tc, tiny, pal.muted, align="right")
+            if ctx.large:
+                draw.text(img, W - 1, H - small.height, tc.upper(), small, pal.muted, align="right")
+            else:
+                draw.text(img, W - 1, 57, tc, tiny, pal.muted, align="right")
         if self._count > 1:
             draw.progress_dots(img, x + 12, 60, self._count, self._idx, draw.scale(pal.primary, 0.85), pal.dim,
                                gap=4)

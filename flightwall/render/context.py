@@ -36,7 +36,7 @@ class Palette:
         th = cfg.display.theme
         return cls(
             primary=draw.rgb(th.primary), secondary=draw.rgb(th.secondary), accent=draw.rgb(th.accent),
-            muted=draw.rgb(th.muted), alert=draw.rgb(th.alert), dim=(34, 34, 40), soft=(170, 175, 185),
+            muted=draw.readable(draw.rgb(th.muted)), alert=draw.rgb(th.alert), dim=(34, 34, 40), soft=(170, 175, 185),
         )
 
 
@@ -207,6 +207,11 @@ class RenderContext:
     @property
     def units(self) -> str:
         return self.config.display.units
+
+    @property
+    def large(self) -> bool:
+        """config.display.large_text: >= 5x7 text only, 5x7 only in upper case."""
+        return bool(getattr(self.config.display, "large_text", True))
 
     def _logos_on(self) -> bool:
         return bool(self.logos) and bool(getattr(self.config.widgets, "airline_logos", True))

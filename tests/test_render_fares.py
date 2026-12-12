@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 from datetime import datetime
 
 import pytest
@@ -111,9 +113,9 @@ def test_qr_is_two_pixels_per_module_and_fits():
 
 def test_missing_route_fields_and_fare_helpers():
     sw = samples.swiss()
-    sw.route.origin.city = None
-    sw.route.destination.name = None
-    sw.route.destination.city = None
+    # copies: the sample airports are shared module objects (snapshots use them too)
+    sw.route.origin = dataclasses.replace(sw.route.origin, city=None)
+    sw.route.destination = dataclasses.replace(sw.route.destination, name=None, city=None)
     img = render(ctx_with([sw], {sw.aircraft.hex: (None, URL)}))
     assert img.size == (128, 64)
     f = samples.sample_fare()
@@ -222,8 +224,13 @@ def test_top_label_is_about_the_route():
 
     sw = samples.swiss()
     fares_mod.draw.text = spy
+    dense = Config()
+    dense.display.large_text = False
     try:
-        render(ctx_with([sw], {sw.aircraft.hex: (samples.sample_fare(), URL)}))
+        render(ctx_with([sw], {sw.aircraft.hex: (samples.sample_fare(), URL)}, dense))
+        assert "ROUTE OF LX318" in seen and not any(s.endswith(" NOW") for s in seen)
+        seen.clear()
+        render(ctx_with([sw], {sw.aircraft.hex: (samples.sample_fare(), URL)}))   # large text
+        assert "CHEAPEST ON LX318 ROUTE" in seen
     finally:
         fares_mod.draw.text = orig
-    assert "ROUTE OF LX318" in seen and not any(s.endswith(" NOW") for s in seen)

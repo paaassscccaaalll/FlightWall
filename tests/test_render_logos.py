@@ -233,6 +233,6 @@ def test_pump_logos_off_broken_and_odd(renderer):
 def test_snapshots_include_logos():
     import inspect
     from flightwall.render import snapshots
-    src = inspect.getsource(snapshots.render_all)
+    src = inspect.getsource(snapshots._render_set)
     for name in ("overhead_logo", "fares_logo", "radar_logo"):
         assert f'"{name}"' in src
