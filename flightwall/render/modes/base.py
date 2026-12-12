@@ -55,7 +55,24 @@ class Screen:
         raise NotImplementedError
 
 
-def create_all() -> dict[str, Screen]:
+def _load_all() -> None:
     from . import (alerts, board, boot_info, destination, fares, idle, overhead, radar,  # noqa: F401
                    stats, test_pattern)
+
+
+def create_all() -> dict[str, Screen]:
+    _load_all()
     return {k: cls() for k, cls in REGISTRY.items()}
+
+
+def enabled_modes(ctx: "RenderContext") -> list[str]:
+    """config.display.modes that would actually rotate: known screens whose widget is on."""
+    _load_all()
+    out = []
+    for m in ctx.config.display.modes:
+        cls = REGISTRY.get(m)
+        if cls is None:
+            continue
+        if cls.widget is None or bool(getattr(ctx.config.widgets, cls.widget, True)):
+            out.append(m)
+    return out

@@ -201,10 +201,26 @@ class RenderContext:
     alert_flight: Flight | None = None  # flight the alert screens are about
     # hex -> (Fare | None, search URL | None) for routed flights in range (fares screen)
     fares: dict = field(default_factory=dict)
+    # prepared airline logos (draw.Logo): flight hex -> logo, "@" + airline IATA -> logo
+    logos: dict = field(default_factory=dict)
 
     @property
     def units(self) -> str:
         return self.config.display.units
+
+    def _logos_on(self) -> bool:
+        return bool(self.logos) and bool(getattr(self.config.widgets, "airline_logos", True))
+
+    def flight_logo(self, f: Flight | None):
+        """Prepared logo of the flight's airline, or None (widget off / not downloaded yet)."""
+        if f is None or not self._logos_on():
+            return None
+        return self.logos.get(f.aircraft.hex)
+
+    def airline_logo(self, iata: str | None):
+        if not iata or not self._logos_on():
+            return None
+        return self.logos.get("@" + str(iata).strip().upper())
 
     def home_weather(self) -> Any | None:
         if self.weather is None:

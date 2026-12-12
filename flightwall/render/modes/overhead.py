@@ -37,6 +37,7 @@ def _fonts():
 
 
 TREND_W = 5
+LOGO_X = 20           # text indent next to a 16x16 airline logo
 
 
 def _trend_arrow(img: Image.Image, x: int, y: int, trend: int, color) -> None:
@@ -57,10 +58,26 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
     u = ctx.units
     emergency = fi.is_emergency(f)
 
-    # ---- header: badge, airline name, flight number --------------------
+    # ---- header: logo or badge, airline name, flight number --------------
+    big = F["big"]
+    r = f.route
+    o_code = fi.airport_code(r.origin if r else None)
+    d_code = fi.airport_code(r.destination if r else None)
+    icon_x, icon_y, icon_s = W - 17, 13, 15
     code = fi.airline_code(f)
+    # a 16x16 logo sits top-left over header + route line, both indented next to it;
+    # only if the route still fits left of the compass (else: the badge)
+    lg = ctx.flight_logo(f) if hasattr(ctx, "flight_logo") else None
+    if lg is not None and (o_code or d_code):
+        route_w = big.width(o_code or "???") + 3 + 13 + 3 + big.width(d_code or "???")
+        if LOGO_X + route_w > icon_x - 2:
+            lg = None
+    indent = 2
     x = 2
-    if code:
+    if lg is not None:
+        draw.logo(img, 1, 1, lg)
+        x = indent = LOGO_X
+    elif code:
         x = 1 + draw.badge(img, 1, 1, code, F["badge"], h=11) + 4
     fno = fi.flight_number(f)
     head = F["head"]
@@ -91,17 +108,12 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
             draw.text(img, W - 2, head_y, reg, head, draw.scale(pal.primary, 0.72), align="right")
 
     # ---- route (big) -----------------------------------------------------
-    big = F["big"]
-    r = f.route
-    o_code = fi.airport_code(r.origin if r else None)
-    d_code = fi.airport_code(r.destination if r else None)
-    icon_x, icon_y, icon_s = W - 17, 13, 15
     route_y = 14 - big.metrics.cap_top + 1  # caps occupy rows 15..24
     cap_mid = route_y + big.metrics.cap_top + big.metrics.cap_height // 2
     city_y = 29
     small = F["small"]
     if o_code or d_code:
-        xo = 2
+        xo = indent
         w1 = draw.text(img, xo, route_y, o_code or "???", big, pal.secondary if o_code else pal.muted)
         ax = xo + w1 + 3
         draw.route_arrow(img, ax, cap_mid - 2, 13, draw.scale(pal.secondary, 0.55))
@@ -117,8 +129,8 @@ def render_flight(img: Image.Image, f: Flight, ctx, t: float, index: int = 0, co
         mid = F["mid"]
         label = fi.type_long(f) or ("GROUND VEHICLE" if fi.is_ground(f) else "")
         if label:
-            draw.Marquee(mid, icon_x - 4, speed=16, pause=2.5).draw(
-                img, 2, 14 - mid.metrics.cap_top + 1, label, pal.secondary, t)
+            draw.Marquee(mid, icon_x - 2 - indent, speed=16, pause=2.5).draw(
+                img, indent, 14 - mid.metrics.cap_top + 1, label, pal.secondary, t)
         sub = (f.info.operator if f.info and f.info.operator else "") or "Route unknown"
         draw.Marquee(small, W - 4, speed=16, pause=2.5).draw(img, 2, city_y, sub, draw.scale(pal.secondary, 0.62), t)
 

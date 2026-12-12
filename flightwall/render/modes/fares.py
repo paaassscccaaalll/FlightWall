@@ -196,7 +196,15 @@ class FaresScreen(Screen):
         if cur_w + aw > W - 4:
             scale = 1
             aw = big.width(amount)
-        x = (W - cur_w - aw) // 2
+        # the fare airline's logo left of the price, if the row still has room
+        lg = ctx.airline_logo(getattr(fare, "airline", None)) if hasattr(ctx, "airline_logo") else None
+        lg_w = lg.width + 4 if lg is not None else 0
+        if lg_w and lg_w + cur_w + aw > W - 4:
+            lg, lg_w = None, 0
+        x = (W - lg_w - cur_w - aw) // 2 + lg_w
+        if lg is not None:
+            mid_y = 33 if scale == 2 else 31          # centre of the digit ink rows
+            draw.logo(img, x - lg_w, mid_y - lg.height // 2, lg)
         if scale == 2:
             cap_bottom = y_top + (digits.metrics.cap_top + digits.metrics.cap_height) * 2
             draw.big_digits(img, x + cur_w, y_top, amount, digits, pal.accent, 2)

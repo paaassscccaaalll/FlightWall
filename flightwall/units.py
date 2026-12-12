@@ -1,12 +1,14 @@
 """Display-time unit conversion and compact formatting for the panel.
 
 Internal units (see models.py): feet, knots, degrees, kilometres.
-All formatters return "" for unknown (None) values so callers can just skip
+All formatters return "" for unknown (None, NaN, inf) values so callers can just skip
 empty parts. Output is upper-case and short ("FL350", "4500FT", "450KT",
 "12KM", "6.5NM") because the panel is only 128 px wide.
 """
 
 from __future__ import annotations
+
+import math
 
 FT_TO_M = 0.3048
 KT_TO_KMH = 1.852
@@ -18,10 +20,20 @@ FPM_TO_MS = 0.00508
 TRANSITION_ALT_FT = 6000  # show flight levels at/above this (Swiss TA is 7000, DE 5000)
 
 
+def _bad(v) -> bool:
+    """None or not a finite number (NaN/inf from a broken feed): treated as unknown."""
+    if v is None:
+        return True
+    try:
+        return not math.isfinite(v)
+    except TypeError:
+        return True
+
+
 def format_altitude(ft: float | None, units: str = "aviation", on_ground: bool = False) -> str:
     if on_ground:
         return "GND"
-    if ft is None:
+    if _bad(ft):
         return ""
     if ft <= 0:
         return "GND"
@@ -34,7 +46,7 @@ def format_altitude(ft: float | None, units: str = "aviation", on_ground: bool =
 
 
 def format_speed(kt: float | None, units: str = "aviation") -> str:
-    if kt is None or kt < 0:
+    if _bad(kt) or kt < 0:
         return ""
     if units == "metric":
         return f"{int(round(kt * KT_TO_KMH))}KM/H"
@@ -51,7 +63,7 @@ def _short_number(v: float) -> str:
 
 
 def format_distance(km: float | None, units: str = "aviation") -> str:
-    if km is None or km < 0:
+    if _bad(km) or km < 0:
         return ""
     if units == "aviation":
         return _short_number(km * KM_TO_NM) + "NM"
@@ -61,7 +73,7 @@ def format_distance(km: float | None, units: str = "aviation") -> str:
 
 
 def format_vertical_rate(fpm: float | None, units: str = "aviation") -> str:
-    if fpm is None:
+    if _bad(fpm):
         return ""
     if units == "metric":
         return f"{fpm * FPM_TO_MS:+.0f}M/S"

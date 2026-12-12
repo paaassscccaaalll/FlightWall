@@ -44,6 +44,8 @@ STATUS_EVERY = 2.0
 CONFIG_EVERY = 0.5
 NET_EVERY = 5.0
 FARES_MAX = 8             # routed flights per refresh we ask the fare cache about
+LOGOS_MAX = 24            # flights per refresh we look up logos for (nearest first)
+LOGO_SIZE = 16
 DATA_EVERY = 0.5          # tracker snapshot refresh, done in a background thread
 
 
@@ -120,6 +122,8 @@ class Renderer:
         self._render_failures = 0
         self._data: tuple[list, dict, bool] = ([], {}, False)
         self._fares: dict = {}
+        self._logos: dict = {}
+        self._logo_prep: dict[int, tuple] = {}   # id(source image) -> (source, draw.Logo | None)
         self._data_at = -1e9
         self._pump: threading.Thread | None = None
         self._pump_stop = threading.Event()
@@ -218,7 +222,8 @@ class Renderer:
         clock_ok = self.clock.ok()
         return RenderContext(config=self.cfg, palette=self.palette, flights=flights, online=online, stats=stats,
                              now=wall, mono=now, net=self.net, weather=self.weather,
-                             night=clock_ok and is_night(self.cfg, wall), clock_ok=clock_ok, fares=self._fares)
+                             night=clock_ok and is_night(self.cfg, wall), clock_ok=clock_ok, fares=self._fares,
+                             logos=self._logos if self.cfg.widgets.airline_logos else {})
 
     def _fetch_data(self) -> tuple[list, dict, bool]:
         flights, stats, online = [], {}, False
@@ -234,8 +239,54 @@ class Renderer:
             stats = self.tracker.stats() or {}
         except Exception:
             stats = {}
-        self._fares = self._fetch_fares(flights)
+        self._fares = fares = self._fetch_fares(flights)
+        self._logos = self._fetch_logos(flights, fares)
         return flights, stats, online
+
+    def _prepared_logo(self, im):
+        """Prepare (convert/resize/mask) a tracker logo once per source image."""
+        if im is None:
+            return None
+        hit = self._logo_prep.get(id(im))
+        if hit is not None and hit[0] is im:
+            return hit[1]
+        if len(self._logo_prep) > 128:
+            self._logo_prep.clear()
+        lg = draw.prepare_logo(im, LOGO_SIZE)
+        self._logo_prep[id(im)] = (im, lg)   # keeps `im` alive, so its id stays unique
+        return lg
+
+    def _fetch_logos(self, flights: list, fares: dict) -> dict:
+        """{hex: Logo, "@IATA": Logo} for flights in range and fare airlines (non-blocking calls)."""
+        if not getattr(self.cfg.widgets, "airline_logos", True):
+            return {}
+        logo_for = getattr(self.tracker, "logo_for", None)
+        airline_logo = getattr(self.tracker, "airline_logo", None)
+        out: dict = {}
+        if logo_for is not None:
+            # nearest flights, plus far ones the alert screens may show
+            wanted = flights[:LOGOS_MAX] + [f for f in flights[LOGOS_MAX:] if f.tags or f.aircraft.is_military]
+            for f in wanted[:LOGOS_MAX * 2]:
+                try:
+                    lg = self._prepared_logo(logo_for(f, LOGO_SIZE))
+                except Exception as e:
+                    log.debug("logo_for failed: %s", e)
+                    continue
+                if lg is not None:
+                    out[f.aircraft.hex] = lg
+        if airline_logo is not None:
+            for fare, _url in fares.values():
+                code = (getattr(fare, "airline", None) or "").strip().upper() if fare is not None else ""
+                if not code or "@" + code in out:
+                    continue
+                try:
+                    lg = self._prepared_logo(airline_logo(code, LOGO_SIZE))
+                except Exception as e:
+                    log.debug("airline_logo failed: %s", e)
+                    continue
+                if lg is not None:
+                    out["@" + code] = lg
+        return out
 
     def _fetch_fares(self, flights: list) -> dict:
         """{hex: (Fare | None, url | None)} for the nearest routed flights (cheap, cached calls)."""
@@ -263,6 +314,18 @@ class Renderer:
                 out[f.aircraft.hex] = (fare, url)
         return out
 
+    def _observe(self, ctx) -> None:
+        """Let screens that keep history (radar trails) see every data update,
+        also while another screen is shown. Cheap: they cache per data update."""
+        for scr in self.screens.values():
+            obs = getattr(scr, "observe", None)
+            if obs is None or scr.id not in ctx.config.display.modes:
+                continue
+            try:
+                obs(ctx)
+            except Exception as e:
+                log.debug("%s.observe failed: %s", scr.id, e)
+
     def render_frame(self, now: float) -> Image.Image:
         """Build the next frame (incl. transitions). Never raises."""
         size = self.backend.size
@@ -271,6 +334,7 @@ class Renderer:
         try:
             ctx = self._context(now)
             sel = self.scheduler.select(ctx, now)
+            self._observe(ctx)
             scr = sel.screen
             scr.update(ctx, sel.t)
             self.mode = scr.id

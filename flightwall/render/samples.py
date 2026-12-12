@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 import zlib
+from functools import lru_cache
 
 from ..models import Aircraft, AircraftInfo, Airline, Airport, Flight, Route
 
@@ -210,3 +211,45 @@ class SampleTracker:
 
     def stats(self) -> dict:
         return sample_stats()
+
+    def airline_logo(self, iata: str | None, size: int = 16):
+        return placeholder_logo(iata, size)
+
+    def logo_for(self, flight: Flight, size: int = 16):
+        return placeholder_logo(airline_iata(flight), size)
+
+
+# ------------------------------------------------------------------ logos
+
+def airline_iata(f: Flight) -> str | None:
+    al = f.route.airline if f.route else None
+    return al.iata if al and al.iata else None
+
+
+def placeholder_logo(iata: str | None, size: int = 16):
+    """Procedural stand-in (coloured tail fin) - never a real airline logo. Shared
+    image per code, like the real logo cache (callers must not modify it)."""
+    if not iata:
+        return None
+    return _placeholder(iata.upper(), size)
+
+
+@lru_cache(maxsize=64)
+def _placeholder(code: str, size: int):
+    from ..data.logos import placeholder_logo as _ph
+    return _ph(code, size)
+
+
+def sample_logos(flights: list[Flight] = (), airlines: tuple[str, ...] = ()) -> dict:
+    """RenderContext.logos for snapshots/tests, built from placeholder logos."""
+    from . import draw
+    out: dict = {}
+    for f in flights:
+        lg = draw.prepare_logo(placeholder_logo(airline_iata(f)))
+        if lg is not None:
+            out[f.aircraft.hex] = lg
+    for code in airlines:
+        lg = draw.prepare_logo(placeholder_logo(code))
+        if lg is not None:
+            out["@" + code.upper()] = lg
+    return out

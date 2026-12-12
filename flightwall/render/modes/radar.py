@@ -17,6 +17,7 @@ sweep mask and a few small blips.
 
 from __future__ import annotations
 
+import heapq
 import math
 from collections import deque
 from functools import lru_cache
@@ -27,7 +28,7 @@ from ... import units
 from ...models import Flight
 from .. import draw, fonts
 from .. import flightinfo as fi
-from .base import Screen, register
+from .base import Screen, enabled_modes, register
 
 W, H = 128, 64
 S = 61                    # scope box (odd: exact centre pixel)
@@ -42,18 +43,33 @@ HIST_LEN = 8              # positions kept per aircraft
 HIST_EVERY = 3.0          # s between stored positions
 HIST_MAX_AGE = 90.0       # s; older points/aircraft are dropped
 HIST_MAX_HEX = 200
+VEC_X_MAX = SX + S - 1    # heading vector never leaves the scope box (text column starts at 64+)
+BLIP_LEVELS = 8           # quantised blip brightness (pre-scaled colours)
 
 
 # ------------------------------------------------------------------ geometry
 
+def _finite(v, default: float = 0.0) -> float:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return default
+    return v if math.isfinite(v) else default
+
+
 def blip_xy(bearing_deg: float, distance_km: float, radius_km: float, up_deg: float = 0.0,
-            cx: int = CX, cy: int = CY, r: int = R) -> tuple[int, int]:
+            cx: int = CX, cy: int = CY, r: int = R) -> tuple[int, int] | None:
     """Pixel of an aircraft at bearing/distance from home. Beyond the range it is
-    clamped to the edge, so 'just outside' aircraft still show on the rim."""
-    radius_km = max(0.1, radius_km or 0.1)
-    frac = max(0.0, distance_km or 0.0) / radius_km
+    clamped to the edge, so 'just outside' aircraft still show on the rim.
+    None if the position is not a finite number (NaN/inf from a bad feed)."""
+    b = 0.0 if bearing_deg is None else _finite(bearing_deg, math.nan)
+    dkm = 0.0 if distance_km is None else _finite(distance_km, math.nan)
+    if math.isnan(b) or math.isnan(dkm):
+        return None
+    radius_km = max(0.1, _finite(radius_km, 0.1))
+    frac = max(0.0, dkm) / radius_km
     rr = min(frac, 1.0) * (r - 1)
-    a = math.radians((bearing_deg or 0.0) - up_deg)
+    a = math.radians(b - _finite(up_deg))
     return int(round(cx + rr * math.sin(a))), int(round(cy - rr * math.cos(a)))
 
 
@@ -70,14 +86,28 @@ def range_label(radius_km: float, unit_sys: str) -> str:
 
 
 def compass8(bearing_deg: float | None) -> str:
-    if bearing_deg is None:
+    bearing_deg = _finite(bearing_deg, math.nan) if bearing_deg is not None else math.nan
+    if math.isnan(bearing_deg):
         return ""
     return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int(((bearing_deg % 360) + 22.5) // 45) % 8]
 
 
-def _vec(x: int, y: int, deg: float, length: float) -> tuple[int, int]:
+def _vec(x: int, y: int, deg: float, length: float, x_max: float | None = None) -> tuple[int, int]:
+    """End point of a vector from (x, y); clipped so that it never passes x_max."""
+    deg, length = _finite(deg, math.nan), _finite(length)
+    if math.isnan(deg):
+        return x, y
     a = math.radians(deg)
-    return int(round(x + length * math.sin(a))), int(round(y - length * math.cos(a)))
+    dx, dy = length * math.sin(a), -length * math.cos(a)
+    if x_max is not None and x + dx > x_max and dx > 0:
+        k = max(0.0, (x_max - x) / dx)
+        dx, dy = dx * k, dy * k
+    return int(round(x + dx)), int(round(y + dy))
+
+
+def north_label_xy(up_deg: float) -> tuple[int, int]:
+    """Centre of the 'N' letter: R-5 from home, clear of the rim tick and of the 2/3 ring."""
+    return _vec(CX, CY, -up_deg, R - 5)
 
 
 # ------------------------------------------------------------------ cached layers
@@ -97,10 +127,10 @@ def _static_layer(radius_km: float, up_deg: int, unit_sys: str, ring_col: tuple,
         img.putpixel((CX, CY + i), ring_col)
     # north tick on the rim + letter just inside
     nx, ny = _vec(CX, CY, -up_deg, R)
-    nx2, ny2 = _vec(CX, CY, -up_deg, R - 3)
+    nx2, ny2 = _vec(CX, CY, -up_deg, R - 2)
     d.line((nx, ny, nx2, ny2), fill=north_col)
     tf = fonts.get("tom-thumb")
-    lx, ly = _vec(CX, CY, -up_deg, R - 7)
+    lx, ly = north_label_xy(up_deg)
     draw.text(img, lx - 1, ly - 2, "N", tf, north_col)
     # range label (outer ring) in the bottom-left corner, outside the circle
     label = range_label(radius_km, unit_sys)
@@ -141,7 +171,46 @@ def _priority(f: Flight) -> tuple:
         p = 1
     else:
         p = 2
-    return (p, f.distance_km)
+    return (p, _finite(f.distance_km, math.inf) if f.distance_km is not None else math.inf)
+
+
+class _Frame:
+    """Everything about the flight list that only changes when the data does:
+    blip pixels, screen angles, emergency flags, the selection candidates."""
+    __slots__ = ("flights", "n", "radius", "up", "blips", "cands")
+
+    def __init__(self, flights: list, radius: float, up: int):
+        self.flights, self.n, self.radius, self.up = flights, len(flights), radius, up
+        blips = []
+        for f in flights:
+            xy = blip_xy(f.bearing_deg, f.distance_km, radius, up)
+            if xy is None:
+                continue
+            x, y = xy
+            a = (_finite(f.bearing_deg) - up) % 360
+            # the 2x2 blip as a ready-made point list (drawn in one call per brightness level)
+            blips.append((f.aircraft.hex, ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)), a,
+                          fi.is_emergency(f)))
+        self.blips = blips
+        self.cands = heapq.nsmallest(MAX_SELECT, flights, key=_priority)
+
+    def valid(self, flights: list, radius: float, up: int) -> bool:
+        return flights is self.flights and len(flights) == self.n and radius == self.radius and up == self.up
+
+
+def _make_level_lut() -> tuple:
+    """Degrees since the sweep passed -> brightness level (full just after, faint glow later)."""
+    top = BLIP_LEVELS - 1
+    return tuple(int(top * math.exp(-(d / 360.0 * SWEEP_S) / 1.1) + 0.5) for d in range(361))
+
+
+_LEVEL_LUT = _make_level_lut()
+
+
+@lru_cache(maxsize=8)
+def _level_colours(col: tuple) -> tuple:
+    """BLIP_LEVELS pre-scaled colours from the faint glow (0.3) to full (1.0)."""
+    return tuple(draw.scale(col, 0.3 + 0.7 * i / (BLIP_LEVELS - 1)) for i in range(BLIP_LEVELS))
 
 
 @register
@@ -157,11 +226,12 @@ class RadarScreen(Screen):
         self._count = 0
         self.history: dict[str, deque] = {}
         self._hist_at: dict[str, float] = {}
+        self._frame: _Frame | None = None
 
     def wants_display(self, ctx) -> bool:
         if ctx.flights:
             return True
-        return list(ctx.config.display.modes) == ["radar"]
+        return enabled_modes(ctx) == ["radar"]
 
     def duration(self, ctx) -> float:
         n = max(1, min(len(ctx.flights), MAX_SELECT))
@@ -171,12 +241,26 @@ class RadarScreen(Screen):
         return "radar"  # selection changes are not screen transitions
 
     # selection ----------------------------------------------------------
+    def _data(self, ctx) -> _Frame:
+        """Per-data-update cache (rebuilt when the flight list object changes)."""
+        radius = _finite(ctx.config.location.radius_km, 0.1)
+        up = int(_finite(getattr(ctx.config.display, "radar_up_deg", 0) or 0)) % 360
+        fr = self._frame
+        if fr is None or not fr.valid(ctx.flights, radius, up):
+            fr = self._frame = _Frame(ctx.flights, radius, up)
+        return fr
+
     def _candidates(self, ctx) -> list[Flight]:
-        return sorted(ctx.flights, key=_priority)[:MAX_SELECT]
+        return self._data(ctx).cands
+
+    def observe(self, ctx) -> None:
+        """Called every frame by the renderer, also while another screen is shown:
+        keeps the candidates' trails warm. Cheap: cached per data update."""
+        self._record(ctx, self._candidates(ctx))
 
     def update(self, ctx, t: float) -> None:
-        self._record(ctx)
         cands = self._candidates(ctx)
+        self._record(ctx, cands)
         self._count = len(cands)
         if not cands:
             self._hex = None
@@ -190,10 +274,12 @@ class RadarScreen(Screen):
             self._since = ctx.mono
         self._idx = hexes.index(self._hex)
 
-    def _record(self, ctx) -> None:
-        """Bounded position history (bearing, distance) per aircraft."""
+    def _record(self, ctx, flights: list[Flight]) -> None:
+        """Bounded position history (bearing, distance) of the selection candidates."""
         now = ctx.mono
-        for f in ctx.flights:
+        for f in flights:
+            if blip_xy(f.bearing_deg, f.distance_km, 1.0) is None:
+                continue
             h = f.aircraft.hex
             if now - self._hist_at.get(h, -1e9) < HIST_EVERY:
                 continue
@@ -212,15 +298,20 @@ class RadarScreen(Screen):
                 self.history.pop(h, None)
 
     def selected(self, ctx) -> Flight | None:
+        if self._hex is None:
+            return None
+        for f in self._candidates(ctx):
+            if f.aircraft.hex == self._hex:
+                return f
         return next((f for f in ctx.flights if f.aircraft.hex == self._hex), None)
 
     # drawing ------------------------------------------------------------
     def render(self, img: Image.Image, t: float, ctx) -> None:
         pal = ctx.palette
-        loc = ctx.config.location
-        up = int(getattr(ctx.config.display, "radar_up_deg", 0) or 0) % 360
+        fr = self._data(ctx)
+        up, radius = fr.up, fr.radius
         phosphor = pal.accent
-        static = _static_layer(float(loc.radius_km), up, ctx.units, (24, 34, 28),
+        static = _static_layer(radius, up, ctx.units, (24, 34, 28),
                                draw.scale(phosphor, 0.28), draw.scale(pal.muted, 1.2), draw.scale(pal.muted, 0.9))
         img.paste(static, (0, 0))
 
@@ -235,16 +326,20 @@ class RadarScreen(Screen):
         img.paste(pal.soft, (CX, CY - 1, CX + 1, CY + 2))
 
         sel = self.selected(ctx)
-        radius = float(loc.radius_km)
-        for f in ctx.flights:
-            if sel is not None and f.aircraft.hex == sel.aircraft.hex:
+        sel_hex = sel.aircraft.hex if sel is not None else None
+        # bucket blips by (emergency, brightness level), then one draw call per bucket
+        buckets: list[list] = [[] for _ in range(2 * BLIP_LEVELS)]
+        lut = _LEVEL_LUT
+        for h, pts, a, emerg in fr.blips:
+            if h == sel_hex:
                 continue
-            x, y = blip_xy(f.bearing_deg, f.distance_km, radius, up)
-            a = ((f.bearing_deg or 0) - up) % 360
-            since = ((sweep - a) % 360) / 360.0 * SWEEP_S     # s since the sweep passed
-            k = 0.3 + 0.7 * math.exp(-since / 1.1)
-            col = pal.alert if fi.is_emergency(f) else phosphor
-            img.paste(draw.scale(col, k), (x, y, x + 2, y + 2))
+            buckets[lut[int((sweep - a) % 360)] + (BLIP_LEVELS if emerg else 0)].extend(pts)
+        dr = ImageDraw.Draw(img)
+        for cols, off in ((_level_colours(tuple(phosphor)), 0), (_level_colours(tuple(pal.alert)), BLIP_LEVELS)):
+            for lvl in range(BLIP_LEVELS):        # dim first, bright on top
+                pts = buckets[off + lvl]
+                if pts:
+                    dr.point(pts, fill=cols[lvl])
 
         if sel is not None:
             self._draw_selected(img, ctx, sel, radius, up, t)
@@ -262,12 +357,16 @@ class RadarScreen(Screen):
         # trail of recent positions (dim dots)
         hist = list(self.history.get(f.aircraft.hex, ()))[:-1]
         for i, (_, b, dkm) in enumerate(hist):
-            x, y = blip_xy(b, dkm, radius, up)
-            img.paste(draw.scale(col, 0.15 + 0.25 * (i + 1) / max(1, len(hist))), (x, y, x + 1, y + 1))
-        x, y = blip_xy(f.bearing_deg, f.distance_km, radius, up)
+            p = blip_xy(b, dkm, radius, up)
+            if p is not None:
+                img.paste(draw.scale(col, 0.15 + 0.25 * (i + 1) / max(1, len(hist))), (p[0], p[1], p[0] + 1, p[1] + 1))
+        p = blip_xy(f.bearing_deg, f.distance_km, radius, up)
+        if p is None:
+            return
+        x, y = p
         trk = f.aircraft.track_deg
-        if trk is not None and not fi.is_ground(f):
-            ex, ey = _vec(x, y, trk - up, 6)
+        if trk is not None and not fi.is_ground(f) and math.isfinite(_finite(trk, math.nan)):
+            ex, ey = _vec(x, y, trk - up, 6, x_max=VEC_X_MAX)
             ImageDraw.Draw(img).line((x, y, ex, ey), fill=draw.scale(col, 0.75))
         pulse = 0.75 + 0.25 * math.sin(t * 5)
         img.paste(draw.scale(col, pulse), (x - 1, y - 1, x + 2, y + 2))
@@ -283,7 +382,14 @@ class RadarScreen(Screen):
         # line 1: badge + flight number / identity
         code = fi.airline_code(f)
         ident = fi.flight_number(f) or fi.identity(f)
-        if code and ident.replace(" ", "").startswith(code):
+        lg = ctx.flight_logo(f) if hasattr(ctx, "flight_logo") else None
+        x2 = x   # line 2 start: indented next to a logo (logo spans lines 1-2)
+        if lg is not None:
+            draw.logo(img, x, 1, lg)
+            x2 = x + lg.width + 3
+            draw.text(img, x2, 2, draw.fit(ident, head, W - 1 - x2), head,
+                      pal.alert if fi.is_emergency(f) else pal.primary)
+        elif code and ident.replace(" ", "").startswith(code):
             bw = draw.badge(img, x, 1, code, small, h=11)
             rest = ident[len(code):].strip() if ident.startswith(code) else ident
             draw.text(img, x + bw + 3, 2, draw.fit(rest, head, tw - bw - 3), head,
@@ -299,7 +405,7 @@ class RadarScreen(Screen):
         else:
             line2, c2 = (fi.type_long(f) or (f.info.operator if f.info and f.info.operator else "")), pal.secondary
         if line2:
-            draw.Marquee(small, tw, speed=14, pause=2.0).draw(img, x, 15, line2, c2, ctx.mono)
+            draw.Marquee(small, W - 1 - x2, speed=14, pause=2.0).draw(img, x2, 15, line2, c2, ctx.mono)
         # altitude (+ trend), speed, direction + distance
         ac = f.aircraft
         alt = units.format_altitude(ac.alt_ft, u, on_ground=fi.is_ground(f))

@@ -64,6 +64,13 @@ def render_all(out: Path, scale: int = 6) -> list[Path]:
         ctx = _ctx(cfg, flights)
         shot(name, lambda img, f=f, ctx=ctx: render_flight(img, f, ctx, 0.0, 1, 4))
 
+    # airline logos: procedural placeholders only (never real logo images)
+    noroute = samples.lufthansa_climb()
+    noroute.route.origin = noroute.route.destination = None
+    for name, f in [("overhead_logo", samples.swiss()), ("overhead_logo_noroute", noroute)]:
+        ctx = _ctx(cfg, flights, logos=samples.sample_logos([f]))
+        shot(name, lambda img, f=f, ctx=ctx: render_flight(img, f, ctx, 0.0, 1, 4))
+
     ctx = _ctx(cfg, [])
     shot("idle", lambda img: screens["idle"].render(img, 0.0, ctx))
     cfg12 = Config()
@@ -90,13 +97,13 @@ def render_all(out: Path, scale: int = 6) -> list[Path]:
 
     from .modes.radar import RadarScreen
 
-    def radar_shot(name, flights, cfg_, steps=12):
+    def radar_shot(name, flights, cfg_, steps=12, **kw):
         scr = RadarScreen()
         c = None
         for i in range(steps):  # build a little position history and settle the sweep
             for f in flights:
                 f.bearing_deg = (f.bearing_deg + 1.5) % 360
-            c = _ctx(cfg_, flights, mono=100.0 + i * 3.1)
+            c = _ctx(cfg_, list(flights), mono=100.0 + i * 3.1, **kw)   # new list = new data
             scr.update(c, i * 3.1)
         shot(name, lambda img: scr.render(img, 0.0, c))
 
@@ -107,6 +114,8 @@ def render_all(out: Path, scale: int = 6) -> list[Path]:
     cfg_r.display.units = "metric"
     radar_shot("radar_rotated", [f for f in samples.all_samples() if f.aircraft.hex != "abc123"][:8], cfg_r, 9)
     radar_shot("radar_busy", samples.many_flights(50), cfg)
+    rl = [f for f in samples.all_samples() if f.aircraft.hex != "abc123"][:8]
+    radar_shot("radar_logo", rl, cfg, logos=samples.sample_logos(rl))
 
     sw = samples.swiss()
     ctxf = _ctx(cfg, [sw], fares={sw.aircraft.hex: (samples.sample_fare(), "https://www.google.com/travel/flights?q=ZRH+to+LHR")})
@@ -114,6 +123,8 @@ def render_all(out: Path, scale: int = 6) -> list[Path]:
     ctxf2 = _ctx(cfg, [sw], fares={sw.aircraft.hex: (samples.sample_fare(1234.4, "CHF", transfers=2, airline="LX",
                                                                             flight_number="9999"), None)})
     shot("fares_long_price", lambda img: screens["fares"].render(img, 0.0, ctxf2))
+    ctxl = _ctx(cfg, [sw], fares=ctxf.fares, logos=samples.sample_logos(airlines=("BA",)))
+    shot("fares_logo", lambda img: screens["fares"].render(img, 0.0, ctxl))
     ctxq = _ctx(cfg, [sw], fares={sw.aircraft.hex: (None, "https://www.google.com/travel/flights?q=ZRH+to+LHR")})
     shot("fares_qr", lambda img: screens["fares"].render(img, 0.0, ctxq))
 

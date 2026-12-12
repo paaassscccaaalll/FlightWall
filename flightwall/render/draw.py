@@ -598,3 +598,61 @@ def darken_region(img: Image.Image, box: tuple[int, int, int, int], factor: floa
 
 def screen_add(a: Image.Image, b: Image.Image) -> Image.Image:
     return ImageChops.add(a, b)
+
+
+# --------------------------------------------------------------------- logos
+
+class Logo:
+    """A logo ready to paste: RGB pixels plus a hard 1-bit-style 'L' mask."""
+    __slots__ = ("rgb", "mask", "size")
+
+    def __init__(self, rgb: Image.Image, mask: Image.Image):
+        self.rgb, self.mask, self.size = rgb, mask, rgb.size
+
+    @property
+    def width(self) -> int:
+        return self.size[0]
+
+    @property
+    def height(self) -> int:
+        return self.size[1]
+
+
+def prepare_logo(im, size: int = 16) -> Logo | None:
+    """Any PIL image (RGBA/RGB/P/LA/L/..., any size) -> Logo fitting size x size, or None.
+    Never modifies `im` (it is shared with the data layer). Aspect ratio is kept and
+    the result centred on a transparent square; alpha is hard-cut at 50 %."""
+    if isinstance(im, Logo):
+        return im if im.size == (size, size) else None
+    if im is None or not hasattr(im, "convert"):
+        return None
+    try:
+        src = im.convert("RGBA")          # always a new image: P/LA/RGB transparency handled
+        w, h = src.size
+        if w < 1 or h < 1:
+            return None
+        if (w, h) != (size, size):
+            k = min(size / w, size / h)
+            nw, nh = max(1, round(w * k)), max(1, round(h * k))
+            src = src.resize((nw, nh), Image.NEAREST if k >= 1 else Image.BOX)
+            sq = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            sq.paste(src, ((size - nw) // 2, (size - nh) // 2))
+            src = sq
+        mask = src.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
+        if mask.getbbox() is None:
+            return None
+        rgb = Image.new("RGB", (size, size))
+        rgb.paste(src.convert("RGB"), (0, 0), mask)
+        return Logo(rgb, mask)
+    except Exception:
+        return None
+
+
+def logo(img: Image.Image, x: int, y: int, lg) -> int:
+    """Paste a Logo (or a raw image, prepared on the fly). Returns its width, 0 if nothing drawn."""
+    if lg is not None and not isinstance(lg, Logo):
+        lg = prepare_logo(lg)
+    if lg is None:
+        return 0
+    img.paste(lg.rgb, (x, y), lg.mask)
+    return lg.width
