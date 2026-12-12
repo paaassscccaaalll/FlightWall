@@ -92,7 +92,9 @@ if $VENV/bin/python -c "import rgbmatrix" 2>/dev/null \
    && { [ ! -f $MARK ] || [ "$(cat $MARK)" = "$MATRIX_REF" ]; }; then
     echo "already built, skipping"
 else
-    $VENV/bin/pip install $MATRIX_SRC
+    # one compiler at a time: parallel C++ jobs exhaust the Pi 3 A+'s 512 MB and the
+    # board swaps itself into a stand-still (even SSH stops answering)
+    CMAKE_BUILD_PARALLEL_LEVEL=1 MAKEFLAGS=-j1 $VENV/bin/pip install $MATRIX_SRC
 fi
 $VENV/bin/python -c "import rgbmatrix" && echo "$MATRIX_REF" > $MARK || die "rgbmatrix Python bindings failed to install"
 
