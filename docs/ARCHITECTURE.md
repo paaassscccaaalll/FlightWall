@@ -17,6 +17,7 @@ Status: agreed starting point (see `plan.md` for the requirements). Change it he
 | HTTP | `requests` with a shared session, explicit User-Agent, timeouts; caches in memory, flushed to `cache/` at most every 10 min | Minimise SD writes. |
 | Airports | OurAirports CSV filtered to airports with IATA code, bundled as a compact CSV | Offline lookup, public domain. |
 | Web UI | Vanilla HTML/CSS/JS (no build step), Leaflet vendored in `flightwall/web/static/vendor` | Works offline, cheap on RAM. |
+| Web security | No PIN/login (decided 2026-12-12: LAN-only device in a private home, avoids lock-outs). Kept: custom-header check on every mutating request (blocks cross-site requests from web pages), Host-header check (DNS rebinding), secrets never sent to the browser. | Simple for a non-technical user; still safe against drive-by web attacks. |
 | Network | NetworkManager (`nmcli`) for WiFi scan/join, static IP and the `FlightWall-Setup` hotspot; Avahi for `flightwall.local` | Pi OS Bookworm/Trixie default. |
 
 ## Repository layout
