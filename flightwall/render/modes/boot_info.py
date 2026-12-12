@@ -20,8 +20,9 @@ QR_LIGHT = (118, 118, 118)  # dim grey "white": phones scan it fine, saves power
 
 
 @lru_cache(maxsize=8)
-def qr_mask(data: str) -> Image.Image | None:
-    """'L' mask, 255 = light module (incl. quiet zone), as large as fits 64 px."""
+def qr_mask(data: str, min_scale: int = 1) -> Image.Image | None:
+    """'L' mask, 255 = light module (incl. quiet zone), as large as fits 64 px.
+    None if the code cannot be drawn at `min_scale` px per module."""
     try:
         import qrcode
         from qrcode.constants import ERROR_CORRECT_L
@@ -37,6 +38,8 @@ def qr_mask(data: str) -> Image.Image | None:
         if (n + 2 * qz) * sc <= H:
             scale, quiet = sc, qz
             break
+    if scale < min_scale:
+        return None
     size = n + 2 * quiet
     m = Image.new("L", (size, size), 255)
     px = m.load()

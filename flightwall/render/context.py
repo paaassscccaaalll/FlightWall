@@ -199,6 +199,8 @@ class RenderContext:
     clock_ok: bool = True           # False until NTP synced (Pi has no RTC): show "--:--"
     focus_hex: str | None = None    # rare alert asks overhead to show this aircraft next
     alert_flight: Flight | None = None  # flight the alert screens are about
+    # hex -> (Fare | None, search URL | None) for routed flights in range (fares screen)
+    fares: dict = field(default_factory=dict)
 
     @property
     def units(self) -> str:

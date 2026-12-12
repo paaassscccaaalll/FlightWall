@@ -88,6 +88,15 @@ def render_all(out: Path, scale: int = 6) -> list[Path]:
     ctxe = _ctx(cfg, flights, alert_flight=samples.emergency())
     shot("emergency", lambda img: screens["emergency"].render(img, 0.0, ctxe))
 
+    sw = samples.swiss()
+    ctxf = _ctx(cfg, [sw], fares={sw.aircraft.hex: (samples.sample_fare(), "https://www.google.com/travel/flights?q=ZRH+to+LHR")})
+    shot("fares", lambda img: screens["fares"].render(img, 0.0, ctxf))
+    ctxf2 = _ctx(cfg, [sw], fares={sw.aircraft.hex: (samples.sample_fare(1234.4, "CHF", transfers=2, airline="LX",
+                                                                            flight_number="9999"), None)})
+    shot("fares_long_price", lambda img: screens["fares"].render(img, 0.0, ctxf2))
+    ctxq = _ctx(cfg, [sw], fares={sw.aircraft.hex: (None, "https://www.google.com/travel/flights?q=ZRH+to+LHR")})
+    shot("fares_qr", lambda img: screens["fares"].render(img, 0.0, ctxq))
+
     shot("boot_info", lambda img: screens["boot_info"].render(img, 0.0, _ctx(cfg, [])))
     hs = NetInfo(ip="10.42.0.1", hostname="flightwall", hotspot=True, mode="hotspot",
                  hotspot_ssid="FlightWall-Setup", hotspot_password="abcd2345")

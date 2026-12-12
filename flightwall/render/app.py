@@ -43,7 +43,16 @@ TRANSITION_S = 0.45
 STATUS_EVERY = 2.0
 CONFIG_EVERY = 0.5
 NET_EVERY = 5.0
+FARES_MAX = 8             # routed flights per refresh we ask the fare cache about
 DATA_EVERY = 0.5          # tracker snapshot refresh, done in a background thread
+
+
+def _search_url(origin: str, dest: str) -> str | None:
+    try:
+        from ..data.fares import search_url
+        return search_url(origin, dest)
+    except Exception:
+        return None
 
 
 def make_tracker(cfg: Config, fake: bool):
@@ -110,6 +119,7 @@ class Renderer:
         self.mode = "boot_info"
         self._render_failures = 0
         self._data: tuple[list, dict, bool] = ([], {}, False)
+        self._fares: dict = {}
         self._data_at = -1e9
         self._pump: threading.Thread | None = None
         self._pump_stop = threading.Event()
@@ -208,7 +218,7 @@ class Renderer:
         clock_ok = self.clock.ok()
         return RenderContext(config=self.cfg, palette=self.palette, flights=flights, online=online, stats=stats,
                              now=wall, mono=now, net=self.net, weather=self.weather,
-                             night=clock_ok and is_night(self.cfg, wall), clock_ok=clock_ok)
+                             night=clock_ok and is_night(self.cfg, wall), clock_ok=clock_ok, fares=self._fares)
 
     def _fetch_data(self) -> tuple[list, dict, bool]:
         flights, stats, online = [], {}, False
@@ -224,7 +234,34 @@ class Renderer:
             stats = self.tracker.stats() or {}
         except Exception:
             stats = {}
+        self._fares = self._fetch_fares(flights)
         return flights, stats, online
+
+    def _fetch_fares(self, flights: list) -> dict:
+        """{hex: (Fare | None, url | None)} for the nearest routed flights (cheap, cached calls)."""
+        if not self.cfg.widgets.fare_finder:
+            return {}
+        out: dict = {}
+        fare_for = getattr(self.tracker, "fare_for", None)
+        url_for = getattr(self.tracker, "fare_search_url", None)
+        for f in flights:
+            if len(out) >= FARES_MAX:
+                break
+            r = f.route
+            if not (r and r.origin and r.destination and r.origin.iata and r.destination.iata):
+                continue
+            fare = url = None
+            try:
+                fare = fare_for(f) if fare_for else None
+            except Exception as e:
+                log.debug("fare_for failed: %s", e)
+            try:
+                url = url_for(f) if url_for else _search_url(r.origin.iata, r.destination.iata)
+            except Exception as e:
+                log.debug("fare_search_url failed: %s", e)
+            if fare is not None or url:
+                out[f.aircraft.hex] = (fare, url)
+        return out
 
     def render_frame(self, now: float) -> Image.Image:
         """Build the next frame (incl. transitions). Never raises."""

@@ -55,5 +55,6 @@ class Screen:
 
 
 def create_all() -> dict[str, Screen]:
-    from . import alerts, board, boot_info, destination, idle, overhead, stats, test_pattern  # noqa: F401
+    from . import (alerts, board, boot_info, destination, fares, idle, overhead, stats,  # noqa: F401
+                   test_pattern)
     return {k: cls() for k, cls in REGISTRY.items()}

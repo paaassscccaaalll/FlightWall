@@ -134,6 +134,16 @@ def long_haul() -> Flight:
     )
 
 
+def sample_fare(price: float = 73.0, currency: str = "CHF", **kw):
+    """Fare for ZRH->LHR in the shape of flightwall.data.fares.Fare."""
+    from ..data.fares import Fare
+    base = dict(origin="ZRH", destination="LHR", price=price, currency=currency, airline="BA",
+                flight_number="717", departure_at="2027-01-14T16:30:00+01:00", transfers=0,
+                found_at=time.time() - 3600)
+    base.update(kw)
+    return Fare(**base)
+
+
 def all_samples() -> list[Flight]:
     fl = [swiss(), lufthansa_climb(), edelweiss_long_city(), emirates_a380(), rega_heli(),
           ga_plane(), long_haul(), military(), ground_vehicle(), emergency(), bare()]
